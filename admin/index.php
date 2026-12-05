@@ -38,8 +38,9 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   <main class="login">
     <div class="login-card">
       <p class="eyebrow">Ministerio Cristiano Renacer</p>
-      <h1>Falta configurar el sitio</h1>
-      <p class="muted">No se encontró <code>config.php</code> en el hosting. Seguí los pasos de <code>docs/FINANZAS.md</code>.</p>
+      <h1>Hay que revisar config.php</h1>
+      <p class="error"><?= fin_e(fin_config_error()) ?></p>
+      <p class="muted">Abrí <code>config.php</code> en el hosting y comparalo con <code>config.ejemplo.php</code>: cada línea termina con coma y los valores van entre comillas simples.</p>
     </div>
   </main>
 

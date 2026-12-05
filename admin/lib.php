@@ -12,11 +12,47 @@ const FIN_MAX_INTENTOS    = 8;              // intentos fallidos por IP...
 const FIN_VENTANA_MIN     = 15;             // ...en esta cantidad de minutos
 const FIN_MAX_LECTURAS_DIA = 40;            // facturas leídas con Claude por sesión y por día
 
-/** Credenciales de la base (config.php vive solo en el hosting). */
+/**
+ * Credenciales de la base (config.php vive solo en el hosting).
+ * Devuelve null si el archivo falta o está mal escrito; fin_config_error() dice por qué.
+ */
 function fin_config(): ?array
 {
-    $ruta = __DIR__ . '/../config.php';
-    return is_file($ruta) ? require $ruta : null;
+    static $leido = false, $config = null;
+    if ($leido) {
+        return $config;
+    }
+    $leido = true;
+    $ruta  = __DIR__ . '/../config.php';
+    if (!is_file($ruta)) {
+        fin_config_error('No se encontró config.php en la carpeta principal del sitio.');
+        return null;
+    }
+    try {
+        ob_start();
+        $valor = require $ruta;
+        ob_end_clean(); // descarta texto suelto que haya quedado fuera del <?php
+    } catch (Throwable $e) {
+        ob_end_clean();
+        // Solo se informa la línea: el mensaje de PHP puede citar el contenido (contraseñas, claves).
+        fin_config_error('config.php tiene un error de escritura en la línea ' . $e->getLine() . '.');
+        return null;
+    }
+    if (!is_array($valor) || !isset($valor['host'], $valor['name'], $valor['user'], $valor['pass'])) {
+        fin_config_error('config.php no devuelve los datos esperados: tiene que terminar en "];" y conservar host, name, user y pass.');
+        return null;
+    }
+    return $config = $valor;
+}
+
+/** Guarda o devuelve el motivo por el que config.php no se pudo usar. */
+function fin_config_error(?string $nuevo = null): ?string
+{
+    static $error = null;
+    if ($nuevo !== null) {
+        $error = $nuevo;
+    }
+    return $error;
 }
 
 function fin_pdo(): PDO

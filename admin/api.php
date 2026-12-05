@@ -186,7 +186,7 @@ function leer_factura_con_claude(array $config, string $base64, string $tipo): a
 }
 
 if (fin_config() === null) {
-    fallar('El sitio no está configurado todavía (falta config.php).', 500);
+    fallar((string)fin_config_error(), 500);
 }
 
 $accion  = (string)($_GET['accion'] ?? '');
