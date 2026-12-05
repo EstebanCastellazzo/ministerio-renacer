@@ -14,6 +14,7 @@ header('Referrer-Policy: same-origin');
 
 $configurado = fin_config() !== null;
 $admin       = $configurado ? fin_admin() : null;
+$leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function_exists('curl_init');
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -29,7 +30,7 @@ $admin       = $configurado ? fin_admin() : null;
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../css/admin.css?v=1" />
+  <link rel="stylesheet" href="../css/admin.css?v=2" />
 </head>
 <body>
 <?php if (!$configurado): ?>
@@ -102,7 +103,16 @@ $admin       = $configurado ? fin_admin() : null;
 
       <div class="resumen" id="resumen"></div>
 
-      <button class="btn btn-primario" type="button" id="agregar">+ Agregar servicio</button>
+      <div class="acciones">
+        <button class="btn btn-primario" type="button" id="agregar">+ Agregar servicio</button>
+<?php if ($leeFacturas): ?>
+        <button class="btn btn-fantasma" type="button" id="leer-factura">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          <span id="leer-factura-texto">Cargar con foto de la factura</span>
+        </button>
+        <input type="file" id="archivo-factura" accept="image/*,application/pdf" hidden />
+<?php endif; ?>
+      </div>
 
       <div id="lista" class="lista" aria-live="polite"></div>
     </main>
@@ -141,6 +151,7 @@ $admin       = $configurado ? fin_admin() : null;
   <dialog id="dlg" aria-labelledby="dlg-titulo">
     <form id="form-servicio" novalidate>
       <h2 id="dlg-titulo">Agregar servicio</h2>
+      <p class="nota" id="form-nota" hidden></p>
 
       <label class="campo" for="f-nombre">
         <span>Servicio</span>
@@ -174,6 +185,6 @@ $admin       = $configurado ? fin_admin() : null;
   <div class="toast" id="toast" role="status" hidden></div>
 
 <?php endif; ?>
-  <script src="../js/admin.js?v=1"></script>
+  <script src="../js/admin.js?v=2"></script>
 </body>
 </html>

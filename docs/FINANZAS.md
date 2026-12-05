@@ -43,6 +43,31 @@ referencia, último pago, vencimiento y una tilde para marcar cada uno como paga
 - **Eliminar un servicio** lo saca de los meses sin pagar; los pagos ya hechos
   quedan guardados en la base.
 
+## Cargar con foto de la factura (opcional)
+
+Con una API key de Claude, el panel suma el botón **Cargar con foto de la
+factura**: sacás la foto (o subís el PDF) y el formulario aparece completo con
+servicio, empresa, número de referencia y vencimiento para que lo revises y guardes.
+
+1. Entrá a `platform.claude.com` → **API keys** → **Create key** (nombre sugerido: `Renacer`).
+   En **Billing** tiene que haber crédito cargado.
+2. En el hosting, abrí `config.php` y agregá la línea (ver `config.ejemplo.php`):
+
+   ```php
+   'anthropic_key' => 'sk-ant-...',
+   ```
+
+3. Recargá el panel: aparece el botón al lado de "Agregar servicio".
+
+A tener en cuenta:
+
+- La key va **solo** en `config.php` del hosting. Nunca en GitHub ni en un chat.
+- La foto se envía a Anthropic para leerla y no se guarda en el servidor.
+- Nada se guarda solo: siempre revisás el formulario antes de tocar "Guardar".
+- Si el servicio ya estaba cargado (mismo nombre o misma referencia), se actualiza
+  su vencimiento en vez de duplicarlo.
+- Hay un tope de 40 lecturas por día. Cada lectura cuesta unos centavos de dólar.
+
 ## Seguridad
 
 - Contraseñas guardadas con `password_hash()`; sesión con cookie `HttpOnly`.

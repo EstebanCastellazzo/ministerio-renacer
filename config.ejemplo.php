@@ -14,4 +14,9 @@ return [
     'name' => 'renacer',              // nombre de la base (con prefijo si tu hosting lo agrega, ej: usuario_renacer)
     'user' => 'TU_USUARIO_MYSQL',     // cPanel > Bases de datos MySQL > Usuarios actuales
     'pass' => 'TU_CONTRASENA_MYSQL',
+
+    // OPCIONAL — Panel de Finanzas: leer facturas con una foto.
+    // Creá una API key en platform.claude.com (API keys > Create key) y pegala acá.
+    // Si dejás esta línea comentada, el botón "Cargar con foto de la factura" no aparece.
+    // 'anthropic_key' => 'sk-ant-...',
 ];

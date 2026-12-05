@@ -163,7 +163,11 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .resumen .t0 strong { color: var(--rojo); }
 .resumen .t1 strong { color: var(--ambar); }
 
-#agregar { align-self: stretch; }
+.acciones { display: flex; flex-direction: column; gap: 10px; }
+.nota {
+  background: #221F45; border: 1px solid #4B4780; color: #DDD6FE;
+  border-radius: 10px; padding: 10px 12px; font-size: 0.92rem;
+}
 
 /* ---------- Lista de servicios ---------- */
 .lista { display: flex; flex-direction: column; gap: 10px; }
@@ -273,7 +277,7 @@ dialog h2 { font-size: 1.3rem; font-weight: 800; }
 @media (min-width: 560px) {
   .chip-admin { display: inline-block; }
   #salir { margin-left: 0; }
-  #agregar { align-self: flex-start; }
+  .acciones { flex-direction: row; flex-wrap: wrap; }
   .svc-datos { grid-template-columns: 1.6fr 1fr 1fr; }
   .svc-datos .ancho { grid-column: auto; }
 }
