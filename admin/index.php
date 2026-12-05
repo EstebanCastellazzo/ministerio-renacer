@@ -23,6 +23,12 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow" />
   <meta name="theme-color" content="#0F0F23" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="../img/admin-icono-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Finanzas" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Finanzas · Ministerio Cristiano Renacer</title>
 <?php if ($admin): ?>
   <meta name="csrf" content="<?= fin_e(fin_csrf()) ?>" />
@@ -30,7 +36,7 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../css/admin.css?v=2" />
+  <link rel="stylesheet" href="../css/admin.css?v=3" />
 </head>
 <body>
 <?php if (!$configurado): ?>
@@ -63,6 +69,11 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
           <input id="password" name="password" type="password" autocomplete="current-password" required />
           <button type="button" id="ver-clave" aria-pressed="false">Ver</button>
         </span>
+      </label>
+
+      <label class="casilla" for="recordar">
+        <input id="recordar" name="recordar" type="checkbox" checked />
+        <span>Mantener la sesión iniciada en este dispositivo</span>
       </label>
 
       <p class="error" id="login-error" role="alert" hidden></p>
@@ -186,6 +197,6 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   <div class="toast" id="toast" role="status" hidden></div>
 
 <?php endif; ?>
-  <script src="../js/admin.js?v=2"></script>
+  <script src="../js/admin.js?v=3"></script>
 </body>
 </html>

@@ -30,6 +30,13 @@ referencia, último pago, vencimiento y una tilde para marcar cada uno como paga
    > Este repositorio es público: no subas a GitHub ni el email, ni la
    > contraseña, ni el hash.
 
+## Usarlo como app en el celular
+
+- **iPhone**: abrí `/admin/` en Safari → botón Compartir → **Agregar a inicio**.
+- **Android**: abrí `/admin/` en Chrome → menú ⋮ → **Agregar a la pantalla principal**.
+
+Queda un ícono "Finanzas" que abre el panel a pantalla completa.
+
 ## Cómo funciona
 
 - **Agregar servicio**: nombre, empresa (opcional), número de referencia
@@ -72,5 +79,9 @@ A tener en cuenta:
 
 - Contraseñas guardadas con `password_hash()`; sesión con cookie `HttpOnly`.
 - Después de 8 intentos fallidos desde la misma IP hay que esperar 15 minutos.
-- La sesión se cierra sola a las 12 horas sin uso.
+- Con la casilla **Mantener la sesión iniciada en este dispositivo** marcada, ese
+  celular o computadora no vuelve a pedir contraseña mientras se use al menos una
+  vez cada 90 días. Tocar **Salir** hace que ese dispositivo deje de estar recordado.
+- Sin la casilla, la sesión se cierra al cerrar la app o a las 12 horas sin uso.
+- No marques la casilla en un dispositivo compartido.
 - Usá el panel siempre por `https://`.

@@ -56,7 +56,7 @@
       var boton = $('login-btn');
       boton.disabled = true;
       boton.textContent = 'Ingresando…';
-      api('login', { email: email, password: password }).then(function () {
+      api('login', { email: email, password: password, recordar: $('recordar').checked }).then(function () {
         location.reload();
       }).catch(function (err) {
         errorLogin.textContent = err.message;

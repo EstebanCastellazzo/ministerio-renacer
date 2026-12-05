@@ -238,6 +238,9 @@ try {
         session_regenerate_id(true);
         $_SESSION['usuario'] = ['id' => (int)$u['id'], 'email' => $u['email'], 'nombre' => $u['nombre'], 'rol' => $u['rol']];
         $_SESSION['csrf']    = bin2hex(random_bytes(32));
+        if (!empty($entrada['recordar'])) {
+            fin_recordar_crear($pdo, (int)$u['id']);
+        }
         responder(['ok' => true]);
     }
 
@@ -252,6 +255,7 @@ try {
 
     switch ($accion) {
         case 'logout':
+            fin_recordar_olvidar();
             $_SESSION = [];
             session_destroy();
             responder(['ok' => true]);

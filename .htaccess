@@ -16,3 +16,8 @@
   RewriteCond %{REQUEST_FILENAME}.html -f
   RewriteRule ^(.+)$ $1.html [L]
 </IfModule>
+
+# Tipo correcto para el manifiesto de la app del panel (pantalla de inicio del celular).
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+</IfModule>

@@ -53,3 +53,17 @@ CREATE TABLE IF NOT EXISTS pagos (
   KEY idx_periodo (periodo),
   CONSTRAINT fk_pagos_servicio FOREIGN KEY (servicio_id) REFERENCES servicios (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Dispositivos con "Mantener la sesión iniciada". El panel crea esta tabla solo
+-- la primera vez que hace falta; queda acá como referencia.
+CREATE TABLE IF NOT EXISTS sesiones_recordadas (
+  id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  usuario_id      INT UNSIGNED NOT NULL,
+  selector        CHAR(24)     NOT NULL,
+  validador_hash  CHAR(64)     NOT NULL,           -- hash del secreto de la cookie, nunca el secreto
+  expira          DATETIME     NOT NULL,
+  creado_en       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_selector (selector),
+  KEY idx_usuario (usuario_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
