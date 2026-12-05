@@ -113,7 +113,7 @@
     t.textContent = texto;
     t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.hidden = true; }, 3200);
+    toastTimer = setTimeout(function () { t.hidden = true; }, Math.max(3200, texto.length * 70));
   }
 
   function cargar(periodo) {
@@ -308,7 +308,8 @@
   var enEdicion = null;
   var confirmaBorrado = false;
 
-  function abrirFormulario(s) {
+  /* s: servicio a editar (o null para uno nuevo). previo: datos leídos de una factura. */
+  function abrirFormulario(s, previo) {
     enEdicion = s || null;
     confirmaBorrado = false;
     form.reset();
@@ -331,6 +332,15 @@
       venc.value = s.vencimiento;
     } else {
       venc.value = estado.periodo === estado.hoy.slice(0, 7) ? estado.hoy : venc.min;
+    }
+    $('form-nota').hidden = true;
+    if (previo) {
+      if (previo.nombre && !s) { $('f-nombre').value = previo.nombre; }
+      if (previo.detalle && !(s && s.detalle)) { $('f-detalle').value = previo.detalle; }
+      if (previo.referencia) { $('f-referencia').value = previo.referencia; }
+      if (previo.vencimiento) { venc.value = previo.vencimiento; }
+      $('form-nota').textContent = previo.nota;
+      $('form-nota').hidden = false;
     }
     if (dlg.showModal) { dlg.showModal(); } else { dlg.setAttribute('open', ''); }
   }
@@ -385,6 +395,106 @@
       errorFormulario(err.message);
     }).then(function () { boton.disabled = false; });
   });
+
+  /* ---------- Cargar con foto de la factura ---------- */
+  var botonFactura = $('leer-factura');
+  if (botonFactura) {
+    var MAX_LADO = 2000;            // px del lado más largo: alcanza para leer letra chica
+    var MAX_PDF = 4 * 1024 * 1024;  // 4 MB
+
+    var leerComoBase64 = function (archivo) {
+      return new Promise(function (ok, mal) {
+        var lector = new FileReader();
+        lector.onload = function () { ok(String(lector.result).split(',')[1] || ''); };
+        lector.onerror = function () { mal(new Error('No pudimos abrir el archivo.')); };
+        lector.readAsDataURL(archivo);
+      });
+    };
+
+    /* Achica la foto en el celular antes de subirla: sube más rápido y cuesta menos leerla. */
+    var prepararArchivo = function (archivo) {
+      if (archivo.type === 'application/pdf') {
+        if (archivo.size > MAX_PDF) { return Promise.reject(new Error('El PDF pesa más de 4 MB. Sacale una foto a la factura.')); }
+        return leerComoBase64(archivo).then(function (b) { return { archivo: b, tipo: 'application/pdf' }; });
+      }
+      return new Promise(function (ok, mal) {
+        var url = URL.createObjectURL(archivo);
+        var img = new Image();
+        img.onload = function () {
+          var escala = Math.min(1, MAX_LADO / Math.max(img.naturalWidth, img.naturalHeight));
+          var lienzo = document.createElement('canvas');
+          lienzo.width = Math.round(img.naturalWidth * escala);
+          lienzo.height = Math.round(img.naturalHeight * escala);
+          lienzo.getContext('2d').drawImage(img, 0, 0, lienzo.width, lienzo.height);
+          URL.revokeObjectURL(url);
+          ok({ archivo: lienzo.toDataURL('image/jpeg', 0.85).split(',')[1], tipo: 'image/jpeg' });
+        };
+        img.onerror = function () {
+          URL.revokeObjectURL(url);
+          mal(new Error('No pudimos abrir esa imagen. Probá sacando la foto de nuevo.'));
+        };
+        img.src = url;
+      });
+    };
+
+    var soloLetrasYNumeros = function (t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
+
+    var aplicarFactura = function (f) {
+      if (!f.es_factura) {
+        toast('No reconocí una factura en ese archivo. Probá con otra foto, con buena luz y sin recortar.');
+        return;
+      }
+      var destino = f.vencimiento ? f.vencimiento.slice(0, 7) : estado.periodo;
+      var cambio = destino !== estado.periodo;
+      return (cambio ? cargar(destino) : Promise.resolve()).then(function () {
+        var nota = 'Datos leídos de la factura. Revisalos antes de guardar.';
+        var vencimiento = f.vencimiento;
+        if (estado.periodo !== destino) {
+          vencimiento = '';
+          nota += ' No pude ubicar el vencimiento en un mes del panel: elegilo a mano.';
+        } else if (cambio) {
+          nota += ' Vence en ' + nombreMes(destino) + ', así que te llevé a ese mes.';
+        } else if (!vencimiento) {
+          nota += ' No encontré la fecha de vencimiento: elegila a mano.';
+        }
+        if (f.notas) { nota += ' ' + f.notas; }
+
+        // Si el servicio ya está cargado en ese mes, se actualiza en vez de duplicarlo.
+        var ref = soloLetrasYNumeros(f.referencia);
+        var nombre = f.servicio.trim().toLowerCase();
+        var existente = estado.servicios.filter(function (s) {
+          return (ref && soloLetrasYNumeros(s.referencia) === ref) || (nombre && s.nombre.trim().toLowerCase() === nombre);
+        })[0];
+        if (existente) { nota = 'Este servicio ya estaba cargado: se va a actualizar. ' + nota; }
+
+        abrirFormulario(existente || null, {
+          nombre: f.servicio, detalle: f.empresa, referencia: f.referencia, vencimiento: vencimiento, nota: nota
+        });
+      });
+    };
+
+    var entradaArchivo = $('archivo-factura');
+    botonFactura.addEventListener('click', function () { entradaArchivo.click(); });
+    entradaArchivo.addEventListener('change', function () {
+      var archivo = entradaArchivo.files[0];
+      entradaArchivo.value = '';
+      if (!archivo) { return; }
+      var textoBoton = $('leer-factura-texto');
+      var original = textoBoton.textContent;
+      botonFactura.disabled = true;
+      textoBoton.textContent = 'Leyendo la factura…';
+      prepararArchivo(archivo).then(function (datos) {
+        return api('leer_factura', datos);
+      }).then(function (d) {
+        return aplicarFactura(d.factura);
+      }).catch(function (err) {
+        toast(err.message);
+      }).then(function () {
+        botonFactura.disabled = false;
+        textoBoton.textContent = original;
+      });
+    });
+  }
 
   /* ---------- Salir ---------- */
   $('salir').addEventListener('click', function () {

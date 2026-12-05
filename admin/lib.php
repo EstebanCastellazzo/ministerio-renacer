@@ -10,6 +10,7 @@ date_default_timezone_set('America/Argentina/Buenos_Aires');
 const FIN_SESION_INACTIVA = 60 * 60 * 12;   // 12 h sin actividad cierra la sesión
 const FIN_MAX_INTENTOS    = 8;              // intentos fallidos por IP...
 const FIN_VENTANA_MIN     = 15;             // ...en esta cantidad de minutos
+const FIN_MAX_LECTURAS_DIA = 40;            // facturas leídas con Claude por sesión y por día
 
 /** Credenciales de la base (config.php vive solo en el hosting). */
 function fin_config(): ?array
