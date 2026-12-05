@@ -8,7 +8,7 @@ referencia, último pago, vencimiento y una tilde para marcar cada uno como paga
 
 ## Puesta en marcha (una sola vez)
 
-1. **Subí los archivos** al hosting: carpeta `admin/`, `css/admin.css` y `js/admin.js`.
+1. **Subí los archivos** al hosting: carpeta `admin/`, `css/admin.css`, `js/admin.js` y `js/admin-ingresos.js`.
 2. **`config.php`**: el panel usa el mismo `config.php` que las inscripciones
    (ver [BASE-DE-DATOS.md](BASE-DE-DATOS.md)). Si ya lo tenés, no hay que tocar nada.
 3. **Tablas**: en phpMyAdmin, elegí la base del sitio → pestaña **SQL** → pegá el
@@ -74,6 +74,26 @@ A tener en cuenta:
 - Si el servicio ya estaba cargado (mismo nombre o misma referencia), se actualiza
   su vencimiento en vez de duplicarlo.
 - Hay un tope de 40 lecturas por día. Cada lectura cuesta unos centavos de dólar.
+
+## Diezmos y ofrendas
+
+La pestaña **Diezmos y ofrendas** lleva los ingresos de la iglesia y arma sola el
+resumen: total del mes, cuánto fue de diezmos, ofrendas y otros, gráfico de los
+últimos 12 meses, crecimiento (contra el mes anterior, contra el mismo mes del año
+pasado y acumulado del año) y una tabla mes por mes.
+
+- **Cargar con una foto** (necesita la API key de Claude, igual que las facturas):
+  sacale una foto a la planilla de conteo, al comprobante de transferencia o a la
+  anotación. Aparece la lista de movimientos leídos para revisar, corregir o
+  quitar antes de guardar. Nada se guarda solo.
+- **Agregar a mano**: fecha, monto, tipo (diezmo, ofrenda u otro), medio
+  (efectivo, transferencia u otro) y un detalle opcional.
+- **Totales, no personas**: el panel guarda montos por fecha y tipo. Si la planilla
+  lista aportes de varias personas, se suman en un solo movimiento y los nombres
+  no se guardan.
+- **Duplicados**: si lo leído coincide en fecha, tipo y monto con algo ya cargado,
+  se marca como "Posible duplicado" para que lo quites si es lo mismo.
+- La tabla `ingresos` se crea sola la primera vez que se abre la pestaña.
 
 ## Seguridad
 

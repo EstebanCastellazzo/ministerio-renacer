@@ -396,47 +396,48 @@
     }).then(function () { boton.disabled = false; });
   });
 
+  /* ---------- Preparar una foto o PDF para leer con Claude ---------- */
+  var MAX_LADO = 2000;            // px del lado más largo: alcanza para leer letra chica
+  var MAX_PDF = 4 * 1024 * 1024;  // 4 MB
+
+  var leerComoBase64 = function (archivo) {
+    return new Promise(function (ok, mal) {
+      var lector = new FileReader();
+      lector.onload = function () { ok(String(lector.result).split(',')[1] || ''); };
+      lector.onerror = function () { mal(new Error('No pudimos abrir el archivo.')); };
+      lector.readAsDataURL(archivo);
+    });
+  };
+
+  /* Achica la foto en el celular antes de subirla: sube más rápido y cuesta menos leerla. */
+  var prepararArchivo = function (archivo) {
+    if (archivo.type === 'application/pdf') {
+      if (archivo.size > MAX_PDF) { return Promise.reject(new Error('El PDF pesa más de 4 MB. Sacale una foto a la factura.')); }
+      return leerComoBase64(archivo).then(function (b) { return { archivo: b, tipo: 'application/pdf' }; });
+    }
+    return new Promise(function (ok, mal) {
+      var url = URL.createObjectURL(archivo);
+      var img = new Image();
+      img.onload = function () {
+        var escala = Math.min(1, MAX_LADO / Math.max(img.naturalWidth, img.naturalHeight));
+        var lienzo = document.createElement('canvas');
+        lienzo.width = Math.round(img.naturalWidth * escala);
+        lienzo.height = Math.round(img.naturalHeight * escala);
+        lienzo.getContext('2d').drawImage(img, 0, 0, lienzo.width, lienzo.height);
+        URL.revokeObjectURL(url);
+        ok({ archivo: lienzo.toDataURL('image/jpeg', 0.85).split(',')[1], tipo: 'image/jpeg' });
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        mal(new Error('No pudimos abrir esa imagen. Probá sacando la foto de nuevo.'));
+      };
+      img.src = url;
+    });
+  };
+
   /* ---------- Cargar con foto de la factura ---------- */
   var botonFactura = $('leer-factura');
   if (botonFactura) {
-    var MAX_LADO = 2000;            // px del lado más largo: alcanza para leer letra chica
-    var MAX_PDF = 4 * 1024 * 1024;  // 4 MB
-
-    var leerComoBase64 = function (archivo) {
-      return new Promise(function (ok, mal) {
-        var lector = new FileReader();
-        lector.onload = function () { ok(String(lector.result).split(',')[1] || ''); };
-        lector.onerror = function () { mal(new Error('No pudimos abrir el archivo.')); };
-        lector.readAsDataURL(archivo);
-      });
-    };
-
-    /* Achica la foto en el celular antes de subirla: sube más rápido y cuesta menos leerla. */
-    var prepararArchivo = function (archivo) {
-      if (archivo.type === 'application/pdf') {
-        if (archivo.size > MAX_PDF) { return Promise.reject(new Error('El PDF pesa más de 4 MB. Sacale una foto a la factura.')); }
-        return leerComoBase64(archivo).then(function (b) { return { archivo: b, tipo: 'application/pdf' }; });
-      }
-      return new Promise(function (ok, mal) {
-        var url = URL.createObjectURL(archivo);
-        var img = new Image();
-        img.onload = function () {
-          var escala = Math.min(1, MAX_LADO / Math.max(img.naturalWidth, img.naturalHeight));
-          var lienzo = document.createElement('canvas');
-          lienzo.width = Math.round(img.naturalWidth * escala);
-          lienzo.height = Math.round(img.naturalHeight * escala);
-          lienzo.getContext('2d').drawImage(img, 0, 0, lienzo.width, lienzo.height);
-          URL.revokeObjectURL(url);
-          ok({ archivo: lienzo.toDataURL('image/jpeg', 0.85).split(',')[1], tipo: 'image/jpeg' });
-        };
-        img.onerror = function () {
-          URL.revokeObjectURL(url);
-          mal(new Error('No pudimos abrir esa imagen. Probá sacando la foto de nuevo.'));
-        };
-        img.src = url;
-      });
-    };
-
     var soloLetrasYNumeros = function (t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
 
     var aplicarFactura = function (f) {
@@ -500,6 +501,26 @@
   $('salir').addEventListener('click', function () {
     api('logout', {}).then(function () { location.reload(); }, function () { location.reload(); });
   });
+
+  /* ---------- Pestañas: Servicios / Diezmos y ofrendas ---------- */
+  window.RenacerAdmin = {
+    $: $, api: api, esc: esc, toast: toast, prepararArchivo: prepararArchivo,
+    MESES: MESES, MES_CORTO: MES_CORTO, nombreMes: nombreMes, soloMes: soloMes, moverMes: moverMes,
+    alMostrar: {}
+  };
+  function mostrarVista() {
+    var vista = location.hash === '#ingresos' ? 'ingresos' : 'servicios';
+    $('vista-servicios').hidden = vista !== 'servicios';
+    $('vista-ingresos').hidden = vista !== 'ingresos';
+    Array.prototype.forEach.call(document.querySelectorAll('.pestanas a'), function (a) {
+      if (a.dataset.vista === vista) { a.setAttribute('aria-current', 'page'); } else { a.removeAttribute('aria-current'); }
+    });
+    if (vista === 'servicios') { document.title = estado.periodo ? 'Finanzas · ' + nombreMes(estado.periodo) : document.title; }
+    if (window.RenacerAdmin.alMostrar[vista]) { window.RenacerAdmin.alMostrar[vista](); }
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', mostrarVista);
+  document.addEventListener('DOMContentLoaded', mostrarVista);
 
   cargar();
 })();

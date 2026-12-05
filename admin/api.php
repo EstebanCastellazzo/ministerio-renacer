@@ -1,13 +1,15 @@
 <?php
 /**
  * API del panel de Finanzas. Responde siempre JSON.
- *   GET  api.php?accion=mes&periodo=AAAA-MM
+ *   GET  api.php?accion=mes&periodo=AAAA-MM | ingresos&periodo=AAAA-MM
  *   POST api.php?accion=login | logout | marcar | guardar_servicio | borrar_servicio | leer_factura
+ *        | guardar_ingresos | editar_ingreso | borrar_ingreso | leer_ingresos
  * Todo salvo "login" exige sesión de administrador; los POST exigen además el token CSRF.
  */
 declare(strict_types=1);
 
 require __DIR__ . '/lib.php';
+require __DIR__ . '/ingresos.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -57,35 +59,11 @@ function generar_mes(PDO $pdo, string $periodo): void
 }
 
 /**
- * Lee una factura (foto o PDF) con Claude y devuelve los datos para precargar el formulario.
- * La API key vive en config.php ('anthropic_key'); el archivo no se guarda en el servidor.
+ * Envía una foto o PDF a Claude con las instrucciones dadas y devuelve el JSON
+ * que respeta $esquema. La API key vive en config.php ('anthropic_key').
  */
-function leer_factura_con_claude(array $config, string $base64, string $tipo): array
+function claude_extraer(array $config, string $base64, string $tipo, string $instrucciones, array $esquema): array
 {
-    $esquema = [
-        'type'       => 'object',
-        'properties' => [
-            'es_factura'  => ['type' => 'boolean', 'description' => 'true si el archivo es una factura o boleta de un servicio y se puede leer.'],
-            'servicio'    => ['type' => 'string', 'description' => 'Nombre corto del servicio: Luz, Gas, Agua, Internet, Teléfono, ABL, Seguro, Alarma, etc.'],
-            'empresa'     => ['type' => 'string', 'description' => 'Empresa u organismo que emite la factura. Vacío si no figura.'],
-            'referencia'  => ['type' => 'string', 'description' => 'Número que se usa para pagar o identificar la cuenta, tal como figura impreso. Vacío si no figura.'],
-            'vencimiento' => ['type' => 'string', 'description' => 'Fecha del primer vencimiento en formato AAAA-MM-DD. Vacío si no figura o no se lee con seguridad.'],
-            'notas'       => ['type' => 'string', 'description' => 'Una frase breve en español rioplatense para quien carga el dato: qué número se tomó como referencia y cualquier dato dudoso o ilegible. Vacío si no hay nada que aclarar.'],
-        ],
-        'required'             => ['es_factura', 'servicio', 'empresa', 'referencia', 'vencimiento', 'notas'],
-        'additionalProperties' => false,
-    ];
-
-    $instrucciones = "Sos el asistente del panel de finanzas de una iglesia en Argentina. "
-        . "Te paso la factura de un servicio (foto o PDF) y necesito los datos para registrar el pago. Hoy es " . date('Y-m-d') . ".\n\n"
-        . "Cómo elegir cada dato:\n"
-        . "- Referencia: si la factura trae un código de pago electrónico (Pago Mis Cuentas, Link Pagos, Banelco), usá ese, porque es el que se tipea para pagar. "
-        . "Si no, usá el número de cliente, cuenta, contrato, suministro, NIS o partida. No uses el número de factura ni el CUIT. Copialo tal cual está impreso.\n"
-        . "- Vencimiento: si hay primer y segundo vencimiento, usá el primero. Las fechas argentinas vienen como día/mes/año.\n"
-        . "- Si un dato no figura o no se llega a leer, dejalo vacío y avisá en las notas. Es preferible un campo vacío a un número adivinado, "
-        . "porque una persona va a revisar el formulario antes de guardar.\n"
-        . "- Si el archivo no es una factura de un servicio, o está tan borroso que no se puede leer, respondé es_factura en false.";
-
     $archivo = $tipo === 'application/pdf'
         ? ['type' => 'document', 'source' => ['type' => 'base64', 'media_type' => $tipo, 'data' => $base64]]
         : ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $tipo, 'data' => $base64]];
@@ -146,12 +124,12 @@ function leer_factura_con_claude(array $config, string $base64, string $tipo): a
         if ($estado === 413) {
             fallar('El archivo es demasiado pesado. Probá con una foto más chica.', 413);
         }
-        fallar('Claude no pudo leer la factura. Probá de nuevo o cargala a mano.', 502);
+        fallar('Claude no pudo leer el archivo. Probá de nuevo o cargá los datos a mano.', 502);
     }
 
     if (($datos['stop_reason'] ?? '') !== 'end_turn') {
         error_log('Panel finanzas - Claude cortó con stop_reason=' . ($datos['stop_reason'] ?? '?'));
-        fallar('Claude no pudo leer la factura. Probá con otra foto o cargala a mano.', 502);
+        fallar('Claude no pudo leer el archivo. Probá con otra foto o cargá los datos a mano.', 502);
     }
 
     $texto = '';
@@ -163,8 +141,42 @@ function leer_factura_con_claude(array $config, string $base64, string $tipo): a
     $f = json_decode($texto, true);
     if (!is_array($f)) {
         error_log('Panel finanzas - respuesta de Claude sin JSON válido');
-        fallar('Claude no pudo leer la factura. Probá con otra foto o cargala a mano.', 502);
+        fallar('Claude no pudo leer el archivo. Probá con otra foto o cargá los datos a mano.', 502);
     }
+    return $f;
+}
+
+/**
+ * Lee una factura (foto o PDF) con Claude y devuelve los datos para precargar el formulario.
+ * La API key vive en config.php ('anthropic_key'); el archivo no se guarda en el servidor.
+ */
+function leer_factura_con_claude(array $config, string $base64, string $tipo): array
+{
+    $esquema = [
+        'type'       => 'object',
+        'properties' => [
+            'es_factura'  => ['type' => 'boolean', 'description' => 'true si el archivo es una factura o boleta de un servicio y se puede leer.'],
+            'servicio'    => ['type' => 'string', 'description' => 'Nombre corto del servicio: Luz, Gas, Agua, Internet, Teléfono, ABL, Seguro, Alarma, etc.'],
+            'empresa'     => ['type' => 'string', 'description' => 'Empresa u organismo que emite la factura. Vacío si no figura.'],
+            'referencia'  => ['type' => 'string', 'description' => 'Número que se usa para pagar o identificar la cuenta, tal como figura impreso. Vacío si no figura.'],
+            'vencimiento' => ['type' => 'string', 'description' => 'Fecha del primer vencimiento en formato AAAA-MM-DD. Vacío si no figura o no se lee con seguridad.'],
+            'notas'       => ['type' => 'string', 'description' => 'Una frase breve en español rioplatense para quien carga el dato: qué número se tomó como referencia y cualquier dato dudoso o ilegible. Vacío si no hay nada que aclarar.'],
+        ],
+        'required'             => ['es_factura', 'servicio', 'empresa', 'referencia', 'vencimiento', 'notas'],
+        'additionalProperties' => false,
+    ];
+
+    $instrucciones = "Sos el asistente del panel de finanzas de una iglesia en Argentina. "
+        . "Te paso la factura de un servicio (foto o PDF) y necesito los datos para registrar el pago. Hoy es " . date('Y-m-d') . ".\n\n"
+        . "Cómo elegir cada dato:\n"
+        . "- Referencia: si la factura trae un código de pago electrónico (Pago Mis Cuentas, Link Pagos, Banelco), usá ese, porque es el que se tipea para pagar. "
+        . "Si no, usá el número de cliente, cuenta, contrato, suministro, NIS o partida. No uses el número de factura ni el CUIT. Copialo tal cual está impreso.\n"
+        . "- Vencimiento: si hay primer y segundo vencimiento, usá el primero. Las fechas argentinas vienen como día/mes/año.\n"
+        . "- Si un dato no figura o no se llega a leer, dejalo vacío y avisá en las notas. Es preferible un campo vacío a un número adivinado, "
+        . "porque una persona va a revisar el formulario antes de guardar.\n"
+        . "- Si el archivo no es una factura de un servicio, o está tan borroso que no se puede leer, respondé es_factura en false.";
+
+    $f = claude_extraer($config, $base64, $tipo, $instrucciones, $esquema);
 
     $limpio = static function ($v, int $max): string {
         return mb_substr(trim(is_string($v) ? $v : ''), 0, $max);
@@ -183,6 +195,50 @@ function leer_factura_con_claude(array $config, string $base64, string $tipo): a
         'vencimiento' => $vence,
         'notas'       => $limpio($f['notas'] ?? '', 300),
     ];
+}
+
+/**
+ * Valida el archivo subido para leer con Claude y descuenta una lectura del tope diario.
+ * Devuelve [config, base64, tipo].
+ */
+function preparar_lectura(array $entrada): array
+{
+    $config = fin_config();
+    if (empty($config['anthropic_key'])) {
+        fallar('La lectura con foto no está activada (falta "anthropic_key" en config.php).', 501);
+    }
+    // Tope diario por sesión: evita gastar crédito por un error o un abuso.
+    $hoy = date('Y-m-d');
+    if (($_SESSION['lecturas_dia'] ?? '') !== $hoy) {
+        $_SESSION['lecturas_dia'] = $hoy;
+        $_SESSION['lecturas']     = 0;
+    }
+    if ($_SESSION['lecturas'] >= FIN_MAX_LECTURAS_DIA) {
+        fallar('Llegaste al máximo de ' . FIN_MAX_LECTURAS_DIA . ' lecturas con foto por día. Lo demás cargalo a mano.', 429);
+    }
+
+    $tipo   = (string)($entrada['tipo'] ?? '');
+    $base64 = (string)($entrada['archivo'] ?? '');
+    if (!in_array($tipo, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
+        fallar('Subí una foto (JPG, PNG o WebP) o un PDF.', 415);
+    }
+    $binario = base64_decode($base64, true);
+    if ($binario === false || $binario === '') {
+        fallar('No pudimos leer el archivo. Probá de nuevo.');
+    }
+    if (strlen($binario) > 5 * 1024 * 1024) {
+        fallar('El archivo pesa más de 5 MB. Probá con una foto más chica.', 413);
+    }
+    $real = (new finfo(FILEINFO_MIME_TYPE))->buffer($binario);
+    if ($real !== $tipo) {
+        fallar('El archivo no parece ser una foto o un PDF válido.', 415);
+    }
+    unset($binario);
+
+    $_SESSION['lecturas']++;
+    session_write_close(); // la llamada tarda unos segundos: no bloquear otras pestañas
+    set_time_limit(100);
+    return [$config, $base64, $tipo];
 }
 
 if (fin_config() === null) {
@@ -357,42 +413,31 @@ try {
             responder(['ok' => true]);
 
         case 'leer_factura':
-            $config = fin_config();
-            if (empty($config['anthropic_key'])) {
-                fallar('La lectura de facturas no está activada (falta "anthropic_key" en config.php).', 501);
-            }
-            // Tope diario por sesión: evita gastar crédito por un error o un abuso.
-            $hoy = date('Y-m-d');
-            if (($_SESSION['lecturas_dia'] ?? '') !== $hoy) {
-                $_SESSION['lecturas_dia'] = $hoy;
-                $_SESSION['lecturas']     = 0;
-            }
-            if ($_SESSION['lecturas'] >= FIN_MAX_LECTURAS_DIA) {
-                fallar('Llegaste al máximo de ' . FIN_MAX_LECTURAS_DIA . ' facturas leídas por día. Las demás cargalas a mano.', 429);
-            }
-
-            $tipo   = (string)($entrada['tipo'] ?? '');
-            $base64 = (string)($entrada['archivo'] ?? '');
-            if (!in_array($tipo, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
-                fallar('Subí una foto (JPG, PNG o WebP) o un PDF de la factura.', 415);
-            }
-            $binario = base64_decode($base64, true);
-            if ($binario === false || $binario === '') {
-                fallar('No pudimos leer el archivo. Probá de nuevo.');
-            }
-            if (strlen($binario) > 5 * 1024 * 1024) {
-                fallar('El archivo pesa más de 5 MB. Probá con una foto más chica.', 413);
-            }
-            $real = (new finfo(FILEINFO_MIME_TYPE))->buffer($binario);
-            if ($real !== $tipo) {
-                fallar('El archivo no parece ser una foto o un PDF válido.', 415);
-            }
-            unset($binario);
-
-            $_SESSION['lecturas']++;
-            session_write_close(); // la llamada tarda unos segundos: no bloquear otras pestañas
-            set_time_limit(100);
+            [$config, $base64, $tipo] = preparar_lectura($entrada);
             responder(['ok' => true, 'factura' => leer_factura_con_claude($config, $base64, $tipo)]);
+
+        case 'ingresos':
+            $periodo = periodo_valido($_GET['periodo'] ?? date('Y-m'));
+            if ($periodo === null) {
+                fallar('Mes inválido.');
+            }
+            ing_tabla($pdo);
+            responder(ing_resumen($pdo, $periodo));
+
+        case 'guardar_ingresos':
+            ing_tabla($pdo);
+            ing_guardar($pdo, $admin, $entrada);
+
+        case 'editar_ingreso':
+            ing_editar($pdo, $entrada);
+
+        case 'borrar_ingreso':
+            ing_borrar($pdo, $entrada);
+
+        case 'leer_ingresos':
+            [$config, $base64, $tipo] = preparar_lectura($entrada);
+            ing_tabla($pdo);
+            responder(['ok' => true, 'lectura' => ing_leer_foto($pdo, $config, $base64, $tipo)]);
 
         default:
             fallar('Acción desconocida.', 404);

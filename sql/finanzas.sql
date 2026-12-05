@@ -67,3 +67,18 @@ CREATE TABLE IF NOT EXISTS sesiones_recordadas (
   UNIQUE KEY uq_selector (selector),
   KEY idx_usuario (usuario_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Diezmos, ofrendas y otros ingresos (totales por fecha, sin nombres de personas).
+-- El panel también crea esta tabla solo la primera vez que se abre la pestaña.
+CREATE TABLE IF NOT EXISTS ingresos (
+  id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  fecha        DATE         NOT NULL,
+  tipo         ENUM('diezmo','ofrenda','otro')          NOT NULL,
+  medio        ENUM('efectivo','transferencia','otro')  NOT NULL DEFAULT 'efectivo',
+  monto        DECIMAL(12,2) NOT NULL,
+  detalle      VARCHAR(120) NULL,
+  cargado_por  INT UNSIGNED NULL,
+  creado_en    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_fecha (fecha)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

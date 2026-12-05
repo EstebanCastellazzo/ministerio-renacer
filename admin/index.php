@@ -36,7 +36,7 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../css/admin.css?v=3" />
+  <link rel="stylesheet" href="../css/admin.css?v=4" />
 </head>
 <body>
 <?php if (!$configurado): ?>
@@ -87,13 +87,16 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   <header class="barra">
     <div class="barra-in">
       <a class="marca" href="../">Renacer</a>
-      <span class="seccion">Finanzas</span>
+      <nav class="pestanas" aria-label="Secciones">
+        <a href="#servicios" data-vista="servicios">Servicios</a>
+        <a href="#ingresos" data-vista="ingresos">Diezmos y ofrendas</a>
+      </nav>
       <span class="chip-admin">Solo administradores</span>
       <button class="btn btn-fantasma btn-chico" type="button" id="salir" title="<?= fin_e($admin['email']) ?>">Salir</button>
     </div>
   </header>
 
-  <div class="pagina">
+  <div class="pagina" id="vista-servicios">
     <main class="principal">
       <div class="mes">
         <button class="btn-icono" type="button" id="mes-ant" aria-label="Mes anterior">
@@ -160,6 +163,82 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
     </aside>
   </div>
 
+  <div class="pagina" id="vista-ingresos" hidden>
+    <main class="principal">
+      <div class="mes">
+        <button class="btn-icono" type="button" id="i-mes-ant" aria-label="Mes anterior"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <span class="mes-nombre" id="i-mes-nombre" aria-live="polite">&nbsp;</span>
+        <button class="btn-icono" type="button" id="i-mes-sig" aria-label="Mes siguiente"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button class="btn btn-fantasma btn-chico" type="button" id="i-mes-hoy" hidden>Ir a este mes</button>
+      </div>
+
+      <div>
+        <p class="eyebrow">Diezmos y ofrendas del mes</p>
+        <h1 id="i-total">Cargando…</h1>
+        <p class="muted" id="i-comparacion"></p>
+      </div>
+
+      <div class="resumen" id="i-resumen"></div>
+
+      <div class="acciones">
+<?php if ($leeFacturas): ?>
+        <button class="btn btn-primario" type="button" id="i-foto">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          <span id="i-foto-texto">Cargar con una foto</span>
+        </button>
+        <input type="file" id="i-archivo" accept="image/*,application/pdf" hidden />
+        <button class="btn btn-fantasma" type="button" id="i-agregar">+ Agregar a mano</button>
+<?php else: ?>
+        <button class="btn btn-primario" type="button" id="i-agregar">+ Agregar movimiento</button>
+<?php endif; ?>
+      </div>
+
+      <section class="tarjeta" aria-labelledby="i-graf-titulo">
+        <h2 id="i-graf-titulo">Últimos 12 meses</h2>
+        <div class="leyenda">
+          <span><i class="c-diezmo"></i> Diezmos</span>
+          <span><i class="c-ofrenda"></i> Ofrendas</span>
+          <span><i class="c-otro"></i> Otros</span>
+        </div>
+        <div class="grafico" id="i-grafico"></div>
+        <p class="lectura" id="i-lectura" aria-live="polite"></p>
+      </section>
+
+      <h2 class="grupo-titulo g2" id="i-lista-titulo"></h2>
+      <div class="lista" id="i-lista"></div>
+    </main>
+
+    <aside class="lateral">
+      <section class="tarjeta">
+        <h2>Crecimiento</h2>
+        <dl class="crecimiento" id="i-crecimiento"></dl>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Mes por mes</h2>
+        <div class="tabla-caja">
+          <table class="tabla" id="i-tabla"></table>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <dialog id="i-dlg" aria-labelledby="i-dlg-titulo">
+    <form id="i-form" novalidate>
+      <h2 id="i-dlg-titulo">Agregar movimiento</h2>
+      <p class="nota" id="i-nota" hidden></p>
+      <div id="i-filas" class="filas"></div>
+      <button class="btn btn-fantasma" type="button" id="i-otra">+ Agregar otro</button>
+      <p class="error" id="i-error" role="alert" hidden></p>
+      <div class="dlg-acciones">
+        <button class="btn btn-peligro" type="button" id="i-borrar" hidden>Eliminar</button>
+        <span class="espacio"></span>
+        <button class="btn btn-fantasma" type="button" id="i-cancelar">Cancelar</button>
+        <button class="btn btn-primario" type="submit" id="i-guardar">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlg" aria-labelledby="dlg-titulo">
     <form id="form-servicio" novalidate>
       <h2 id="dlg-titulo">Agregar servicio</h2>
@@ -197,6 +276,9 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   <div class="toast" id="toast" role="status" hidden></div>
 
 <?php endif; ?>
-  <script src="../js/admin.js?v=3"></script>
+  <script src="../js/admin.js?v=4"></script>
+<?php if ($admin): ?>
+  <script src="../js/admin-ingresos.js?v=1"></script>
+<?php endif; ?>
 </body>
 </html>
