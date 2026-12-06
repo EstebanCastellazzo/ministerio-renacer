@@ -38,7 +38,7 @@ $leeCorreo   = $leeFacturas && is_array($c) && !empty($c['host']) && !empty($c['
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../css/admin.css?v=5" />
+  <link rel="stylesheet" href="../css/admin.css?v=6" />
 </head>
 <body>
 <?php if (!$configurado): ?>
@@ -205,7 +205,7 @@ $leeCorreo   = $leeFacturas && is_array($c) && !empty($c['host']) && !empty($c['
 <?php if ($leeFacturas): ?>
         <button class="btn btn-primario" type="button" id="i-foto-dia">
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-          <span>Cargar un domingo con fotos</span>
+          <span>Cargar cuaderno o planilla con fotos</span>
         </button>
         <button class="btn btn-fantasma" type="button" id="i-foto-mp"><span>Subir resumen de Mercado Pago</span></button>
         <input type="file" id="i-archivo" accept="image/*,application/pdf" multiple hidden />
@@ -226,7 +226,7 @@ $leeCorreo   = $leeFacturas && is_array($c) && !empty($c['host']) && !empty($c['
           <span><i class="c-diezmo"></i> Diezmos</span>
           <span><i class="c-ofrenda"></i> Ofrendas</span>
           <span><i class="c-mision"></i> Misiones</span>
-          <span><i class="c-otro"></i> Sin clasificar</span>
+          <span><i class="c-otro"></i> Sin detalle</span>
         </div>
         <div class="grafico" id="i-grafico"></div>
         <p class="lectura" id="i-lectura" aria-live="polite"></p>
@@ -328,9 +328,9 @@ $leeCorreo   = $leeFacturas && is_array($c) && !empty($c['host']) && !empty($c['
   <div class="toast" id="toast" role="status" hidden></div>
 
 <?php endif; ?>
-  <script src="../js/admin.js?v=5"></script>
+  <script src="../js/admin.js?v=6"></script>
 <?php if ($admin): ?>
-  <script src="../js/admin-ingresos.js?v=2"></script>
+  <script src="../js/admin-ingresos.js?v=3"></script>
 <?php endif; ?>
 </body>
 </html>

@@ -355,6 +355,7 @@ dialog.una .fila-cab { display: none; }
 #i-dlg { width: min(520px, calc(100vw - 24px)); }
 
 .modo-dia .c-fecha { display: none; }
+.modo-cuaderno .fila { padding-bottom: 12px; }
 .modo-dia .fila-campos, .modo-mp .fila-campos, .modo-editar .fila-campos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #i-cab-dia { display: grid; }
 
@@ -422,9 +423,9 @@ dialog h2 { font-size: 1.3rem; font-weight: 800; }
 
 /* ---------- Aviso flotante ---------- */
 .toast {
-  position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 20;
-  max-width: calc(100vw - 32px);
+  position: fixed; left: 16px; right: 16px; margin: 0 auto; width: fit-content; max-width: min(560px, calc(100vw - 32px));
+  bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 20; cursor: pointer;
+  max-height: 45vh; overflow-y: auto;
   background: #F3F2FA; color: #0F0F23; font-weight: 600; font-size: 0.92rem;
   padding: 12px 18px; border-radius: 12px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
 }

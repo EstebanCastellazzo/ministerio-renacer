@@ -15,7 +15,7 @@
     { id: 'diezmo', uno: 'Diezmo', varios: 'Diezmos' },
     { id: 'ofrenda', uno: 'Ofrenda', varios: 'Ofrendas' },
     { id: 'mision', uno: 'Ofrenda misiones', varios: 'Misiones' },
-    { id: 'otro', uno: 'Sin clasificar', varios: 'Sin clasificar' }
+    { id: 'otro', uno: 'Sin clasificar', varios: 'Sin detalle' }
   ];
   var DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   var MAX_FILAS = 250;
@@ -41,6 +41,18 @@
   }
   function desglose(s) {
     return TIPOS.filter(function (t) { return s[t.id]; }).map(function (t) { return t.varios + ' ' + pesos(s[t.id]); }).join(' · ');
+  }
+  /* El cuaderno manda: lo que dice de más respecto del detalle cargado cuenta como "sin detalle". */
+  function restoDia(fecha, lista) {
+    var cuaderno = estado.cuadernos[fecha];
+    return cuaderno ? Math.max(0, Math.round((cuaderno - sumar(lista)) * 100) / 100) : 0;
+  }
+  function totalFisico() {
+    var porDia = {};
+    fisicos().forEach(function (m) { (porDia[m.fecha] || (porDia[m.fecha] = [])).push(m); });
+    var total = sumar(fisicos());
+    Object.keys(estado.cuadernos).forEach(function (f) { total += restoDia(f, porDia[f] || []); });
+    return total;
   }
   function fisicos() { return estado.movimientos.filter(function (m) { return m.canal === 'fisico'; }); }
   function digitales() { return estado.movimientos.filter(function (m) { return m.canal === 'mp'; }); }
@@ -83,7 +95,7 @@
     if (!$('vista-ingresos').hidden) { document.title = 'Diezmos y ofrendas · ' + R.nombreMes(estado.periodo); }
 
     $('i-total').textContent = pesos(mes.total);
-    $('i-canales').textContent = mes.total ? 'Físico ' + pesos(sumar(fisicos())) + ' · Mercado Pago ' + pesos(sumar(digitales())) : '';
+    $('i-canales').textContent = mes.total ? 'Físico ' + pesos(totalFisico()) + ' · Mercado Pago ' + pesos(sumar(digitales())) : '';
     var v = R.variacion(mes.total, previo.total);
     var comparacion;
     if (!mes.total && !previo.total) { comparacion = 'Todavía no hay nada cargado en ' + R.soloMes(estado.periodo) + '.'; }
@@ -125,13 +137,18 @@
         return '<button type="button" class="linea falta" data-falta="' + f + '"><b>' + esc(mayuscula(fechaLarga(f))) + '</b>' +
           '<span class="pill g1">Falta cargar</span><span class="flecha" aria-hidden="true">›</span></button>';
       }
-      var total = sumar(lista);
       var cuaderno = estado.cuadernos[f];
-      var difiere = cuaderno && Math.abs(cuaderno - total) >= 0.01;
+      var resto = restoDia(f, lista);
+      var total = sumar(lista) + resto;
+      var sobra = cuaderno && sumar(lista) - cuaderno >= 0.01;
+      var aviso = '';
+      if (!lista.length) { aviso = 'Total del cuaderno · falta el detalle por persona'; }
+      else if (resto) { aviso = 'Falta detallar ' + pesos(resto) + ' del cuaderno'; }
+      else if (sobra) { aviso = 'Lo cargado supera el total del cuaderno'; }
       return '<button type="button" class="linea" data-dia="' + f + '"><b>' + esc(mayuscula(fechaLarga(f))) + '</b>' +
         '<span class="monto">' + pesos(total) + '</span><span class="flecha" aria-hidden="true">›</span>' +
-        '<small>' + esc(desglose(porTipo(lista)) || 'Sin movimientos') + '</small>' +
-        (difiere ? '<small><span class="pill g1">No coincide con el cuaderno</span></small>' : '') + '</button>';
+        (lista.length ? '<small>' + esc(desglose(porTipo(lista))) + '</small>' : '') +
+        (aviso ? '<small><span class="pill g1">' + esc(aviso) + '</span></small>' : '') + '</button>';
     }).join('');
   }
 
@@ -152,34 +169,35 @@
   function pintarDetalle() {
     var esDia = vista.tipo === 'dia';
     var lista = esDia ? fisicos().filter(function (m) { return m.fecha === vista.fecha; }) : digitales();
-    var total = sumar(lista);
+    var cuaderno = esDia ? estado.cuadernos[vista.fecha] : null;
+    var detallado = sumar(lista);
+    var total = esDia ? detallado + restoDia(vista.fecha, lista) : detallado;
     var s = porTipo(lista);
 
     $('i-volver').textContent = '‹ ' + mayuscula(R.nombreMes(estado.periodo));
     $('i-d-eyebrow').textContent = esDia ? mayuscula(fechaLarga(vista.fecha)) : 'Mercado Pago · ' + R.nombreMes(estado.periodo);
     $('i-d-total').textContent = pesos(total);
-    $('i-d-sub').textContent = esDia ? 'Lo que entró en efectivo ese día.'
+    $('i-d-sub').textContent = esDia ? 'Lo que entró en efectivo ese día.' + (cuaderno ? ' Tocá "Agregar a mano" para corregir el total del cuaderno.' : '')
       : (lista.length ? 'Cargado hasta el ' + fechaCorta(lista[lista.length - 1].fecha) + '. Tocá una transferencia para clasificarla o corregirla.' : '');
     document.title = (esDia ? mayuscula(fechaCorta(vista.fecha)) : 'Mercado Pago') + ' · Diezmos y ofrendas';
 
     var control = $('i-d-control');
-    var cuaderno = esDia ? estado.cuadernos[vista.fecha] : null;
     control.hidden = !cuaderno;
     if (cuaderno) {
-      var diferencia = total - cuaderno;
+      var diferencia = detallado - cuaderno;
       var coincide = Math.abs(diferencia) < 0.01;
       control.className = 'control' + (coincide ? '' : ' mal');
-      control.textContent = coincide
-        ? '✓ Coincide con el total anotado en el cuaderno (' + pesosExactos(cuaderno) + ').'
-        : 'No coincide con el cuaderno: ahí dice ' + pesosExactos(cuaderno) + ' y lo cargado suma ' + pesosExactos(total) +
-          ' (' + (diferencia > 0 ? 'sobran ' : 'faltan ') + pesosExactos(Math.abs(diferencia)) + ').';
+      if (coincide) { control.textContent = '✓ El detalle coincide con el total anotado en el cuaderno (' + pesosExactos(cuaderno) + ').'; }
+      else if (!lista.length) { control.textContent = 'Este es el total anotado en el cuaderno. Falta cargar la planilla con el detalle de diezmos, ofrendas y misiones.'; }
+      else if (diferencia < 0) { control.textContent = 'El cuaderno dice ' + pesosExactos(cuaderno) + ' y el detalle cargado suma ' + pesosExactos(detallado) + ': faltan detallar ' + pesosExactos(-diferencia) + '.'; }
+      else { control.textContent = 'El detalle cargado suma ' + pesosExactos(detallado) + ' y supera al cuaderno (' + pesosExactos(cuaderno) + ') por ' + pesosExactos(diferencia) + '. Revisá si hay algo repetido.'; }
     }
 
     var orden = esDia ? TIPOS : [TIPOS[3], TIPOS[0], TIPOS[1], TIPOS[2]];
     var bloques = orden.filter(function (t) { return s[t.id]; }).map(function (t) {
       var filas = lista.filter(function (m) { return m.tipo === t.id; });
       return '<section class="bloque">' +
-        '<h3><i class="punto c-' + t.id + '"></i>' + (t.id === 'mision' ? 'Ofrenda misiones' : t.varios) + ' <b>' + pesos(s[t.id]) + '</b></h3>' +
+        '<h3><i class="punto c-' + t.id + '"></i>' + (t.id === 'mision' ? 'Ofrenda misiones' : (t.id === 'otro' ? 'Sin clasificar' : t.varios)) + ' <b>' + pesos(s[t.id]) + '</b></h3>' +
         (t.id === 'otro' && !esDia ? '<p class="muted chico">Tocá cada una y elegí si es diezmo, ofrenda o misiones.</p>' : '') +
         '<ul class="gente">' + filas.map(function (m) {
           var nombre = m.persona || (t.id === 'ofrenda' ? 'Total, sin detalle por persona' : 'Sin nombre');
@@ -187,7 +205,7 @@
             (esDia ? '' : '<small>' + esc(fechaCorta(m.fecha)) + '</small>') + '</span><b>' + pesosExactos(m.monto) + '</b></button></li>';
         }).join('') + '</ul></section>';
     }).join('');
-    $('i-d-bloques').innerHTML = bloques || '<div class="vacio"><strong>Sin movimientos</strong><span>Agregalos con una foto o a mano.</span></div>';
+    $('i-d-bloques').innerHTML = bloques || '<div class="vacio"><strong>Sin detalle cargado</strong><span>Sacale una foto a la planilla de ese día o cargalo a mano.</span></div>';
 
     if ($('i-d-foto')) { $('i-d-foto').textContent = esDia ? 'Agregar otra foto de este día' : 'Subir un resumen más nuevo'; }
     borrarGrupo.confirma = false;
@@ -311,6 +329,18 @@
   var modo = { tipo: 'dia', id: null, canal: 'fisico' };
   var confirmaBorrado = false;
 
+  function htmlFilaCuaderno(d) {
+    var previo = estado.cuadernos[d.fecha];
+    var cambia = previo && Math.abs(previo - d.total) >= 0.01;
+    return '<fieldset class="fila">' +
+      '<div class="fila-cab"><span class="fila-n">' + (cambia ? ' <span class="pill g1">Antes decía ' + esc(pesosExactos(previo)) + '</span>' : '') + '</span>' +
+        '<button class="btn btn-fantasma btn-chico" type="button" data-quitar>Quitar</button></div>' +
+      '<div class="fila-campos">' +
+        '<label class="campo"><span>Fecha</span><input type="date" data-c="fecha" value="' + esc(d.fecha || '') + '" /></label>' +
+        '<label class="campo"><span>Total del día ($)</span><input type="text" inputmode="decimal" autocomplete="off" data-c="monto" placeholder="0" value="' + (d.total ? esc(R.paraCampo(d.total)) : '') + '" /></label>' +
+      '</div></fieldset>';
+  }
+
   function htmlFila(m) {
     var opciones = TIPOS.map(function (t) {
       return '<option value="' + t.id + '"' + (t.id === (m.tipo || 'diezmo') ? ' selected' : '') + '>' + t.uno + '</option>';
@@ -332,8 +362,9 @@
     var suma = 0;
     Array.prototype.forEach.call(filas, function (f) { suma += R.leerMonto(f.querySelector('[data-c="monto"]').value) || 0; });
     dlg.classList.toggle('una', modo.tipo === 'editar');
-    $('i-guardar').textContent = modo.tipo !== 'editar' && filas.length ? 'Guardar · ' + pesos(suma) : 'Guardar';
-    $('i-otra').hidden = modo.tipo === 'editar' || filas.length >= MAX_FILAS;
+    $('i-guardar').textContent = modo.tipo === 'cuaderno' ? (filas.length === 1 ? 'Guardar 1 día' : 'Guardar ' + filas.length + ' días')
+      : (modo.tipo !== 'editar' && filas.length ? 'Guardar · ' + pesos(suma) : 'Guardar');
+    $('i-otra').hidden = modo.tipo === 'editar' || modo.tipo === 'cuaderno' || filas.length >= MAX_FILAS;
 
     var pie = $('i-suma');
     var cuaderno = modo.tipo === 'dia' ? R.leerMonto($('i-cuaderno').value) : null;
@@ -358,7 +389,7 @@
     $('i-cab-dia').hidden = modo.tipo !== 'dia';
     $('i-borrar').hidden = modo.tipo !== 'editar';
     $('i-borrar').textContent = 'Eliminar';
-    $('i-filas').innerHTML = filas.map(htmlFila).join('');
+    $('i-filas').innerHTML = filas.map(modo.tipo === 'cuaderno' ? htmlFilaCuaderno : htmlFila).join('');
     actualizarPie();
     if (dlg.showModal) { dlg.showModal(); } else { dlg.setAttribute('open', ''); }
     dlg.scrollTop = 0;
@@ -426,6 +457,7 @@
   $('i-form').addEventListener('submit', function (e) {
     e.preventDefault();
     $('i-error').hidden = true;
+    if (modo.tipo === 'cuaderno') { guardarCuaderno(); return; }
     var filas = leerFilas();
     if (typeof filas === 'string') { error(filas); return; }
 
@@ -460,10 +492,43 @@
       cerrar();
       toast(aviso);
       return cargar(destino);
+    }).then(function () {
+      if (modo.tipo === 'dia' && totalesPendientes.length) {
+        var resto = totalesPendientes;
+        totalesPendientes = [];
+        abrirCuaderno(resto, 'En las fotos también había totales de otros días del cuaderno. Revisalos y guardalos.');
+      }
     }).catch(function (err) {
       error(err.message);
     }).then(function () { boton.disabled = false; });
   });
+
+  /* Totales del libro: un renglón por reunión. */
+  var totalesPendientes = [];
+  function abrirCuaderno(totales, nota) {
+    abrir({ tipo: 'cuaderno', id: null, canal: 'fisico' }, 'Totales del cuaderno', totales, nota);
+  }
+  function guardarCuaderno() {
+    var filas = dlg.querySelectorAll('.fila');
+    var dias = [];
+    for (var i = 0; i < filas.length; i++) {
+      var fecha = filas[i].querySelector('[data-c="fecha"]');
+      var monto = filas[i].querySelector('[data-c="monto"]');
+      if (!fecha.value) { fecha.focus(); error('Elegí la fecha del renglón ' + (i + 1) + '.'); return; }
+      var total = R.leerMonto(monto.value);
+      if (total === null) { monto.focus(); error('Escribí el total del renglón ' + (i + 1) + ' (solo números, por ejemplo 1.368.300).'); return; }
+      dias.push({ fecha: fecha.value, total: total });
+    }
+    if (!dias.length) { error('No quedó ningún renglón para guardar.'); return; }
+    var boton = $('i-guardar');
+    boton.disabled = true;
+    api('guardar_cuaderno', { dias: dias }).then(function () {
+      cerrar();
+      toast(dias.length === 1 ? 'Total guardado.' : 'Se guardaron los totales de ' + dias.length + ' días.');
+      vista = { tipo: 'mes', fecha: null };
+      return cargar(dias[dias.length - 1].fecha.slice(0, 7));
+    }).catch(function (err) { error(err.message); }).then(function () { boton.disabled = false; });
+  }
 
   $('i-borrar').addEventListener('click', function () {
     var boton = this;
@@ -500,11 +565,21 @@
     };
 
     var mostrarDia = function (l) {
+      totalesPendientes = [];
       if (!l.es_valido) {
         toast(l.notas || 'No encontré diezmos ni ofrendas en esas fotos. Probá de nuevo, con buena luz y sin recortar.');
         return;
       }
+      var totales = l.totales || [];
+      if (!l.movimientos.length) {
+        abrirCuaderno(totales, 'Leí ' + (totales.length === 1 ? '1 renglón' : totales.length + ' renglones') + ' del cuaderno. Revisá fechas y totales antes de guardar: la letra manuscrita puede confundir alguna cifra.' +
+          ' Después podés abrir cada día y sumarle la planilla con el detalle.' + (l.notas ? ' ' + l.notas : ''));
+        return;
+      }
       var fecha = l.fecha || (vista.tipo === 'dia' ? vista.fecha : '');
+      var delDia = totales.filter(function (t) { return t.fecha === fecha; })[0];
+      l.total_cuaderno = delDia ? delDia.total : null;
+      totalesPendientes = totales.filter(function (t) { return t.fecha !== fecha; });
       var nota = 'Leí ' + (l.movimientos.length === 1 ? '1 renglón' : l.movimientos.length + ' renglones') + '. Revisá nombres y montos antes de guardar.';
       if (!fecha) { nota += ' No encontré la fecha: elegila arriba.'; }
       if (l.movimientos.some(function (m) { return m.duplicado; })) { nota += ' Hay renglones que parecen ya cargados: si son los mismos, quitalos.'; }

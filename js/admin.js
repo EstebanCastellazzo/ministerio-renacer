@@ -142,8 +142,13 @@
     t.textContent = texto;
     t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.hidden = true; }, Math.max(3200, texto.length * 70));
+    toastTimer = setTimeout(function () { t.hidden = true; }, Math.min(9000, Math.max(3200, texto.length * 60)));
   }
+  /* El cartel se cierra tocándolo: nunca queda tapando la pantalla. */
+  document.addEventListener('click', function (e) {
+    var t = $('toast');
+    if (t && !t.hidden && e.target.closest('#toast')) { clearTimeout(toastTimer); t.hidden = true; }
+  });
 
   function cargar(periodo) {
     return api('mes', null, periodo ? '&periodo=' + periodo : '').then(function (d) {

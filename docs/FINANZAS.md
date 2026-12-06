@@ -84,10 +84,14 @@ La pestaña **Diezmos y ofrendas** junta dos frentes y arma sola el resumen del 
 Al abrirla se ve el detalle: diezmos con cada persona, la ofrenda como total y la
 ofrenda de misiones con cada persona.
 
-- **Cargar un domingo con fotos**: elegí hasta 4 fotos juntas (la hoja del cuaderno
-  y la planilla con el detalle). Aparece todo para revisar antes de guardar.
-- **Total del cuaderno**: si está, el panel lo compara con la suma de lo cargado y
-  avisa si coincide o cuánto falta o sobra.
+- **Cargar cuaderno o planilla con fotos** (hasta 4 fotos juntas):
+  - la **página del libro**, con un renglón por reunión (fecha, total y firmas):
+    carga el total de todos esos días de una vez;
+  - la **planilla de una reunión**, con el detalle por persona: carga ese día.
+  Siempre aparece todo para revisar antes de guardar.
+- **El cuaderno manda sobre el total**: el día vale lo que dice el libro. Lo que
+  todavía no tiene planilla figura como "sin detalle", y el panel avisa cuánto
+  falta detallar o si el detalle supera al cuaderno.
 - Los domingos pasados sin cargar aparecen como "Falta cargar".
 
 **Lo digital, por mes.** Mercado Pago es una sola línea por mes; al abrirla está cada

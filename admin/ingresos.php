@@ -83,6 +83,26 @@ function ing_validar($m, ?string $fechaFija = null)
     return ['fecha' => $fecha, 'tipo' => $tipo, 'monto' => $monto, 'persona' => $persona ?: null, 'referencia' => $referencia ?: null];
 }
 
+/**
+ * El cuaderno manda sobre el total físico de cada día: lo que el cuaderno dice de más respecto
+ * del detalle cargado cuenta como "sin detalle". Devuelve [fecha => resto] solo cuando es positivo.
+ */
+function ing_restos(PDO $pdo, string $desde, string $hasta): array
+{
+    $q = $pdo->prepare(
+        "SELECT d.fecha, d.total_cuaderno - COALESCE((SELECT SUM(i.monto) FROM ingresos i WHERE i.canal = 'fisico' AND i.fecha = d.fecha), 0) AS resto
+         FROM ingresos_dias d WHERE d.fecha >= ? AND d.fecha < ?"
+    );
+    $q->execute([$desde, $hasta]);
+    $restos = [];
+    foreach ($q as $f) {
+        if ((float)$f['resto'] >= 0.01) {
+            $restos[$f['fecha']] = round((float)$f['resto'], 2);
+        }
+    }
+    return $restos;
+}
+
 /** Movimientos del mes + totales del cuaderno + serie de 13 meses + acumulados del año. */
 function ing_resumen(PDO $pdo, string $periodo): array
 {
@@ -118,6 +138,10 @@ function ing_resumen(PDO $pdo, string $periodo): array
     foreach ($suma as $f) {
         $porMes[$f['periodo']][$f['tipo']] = (float)$f['total'];
     }
+    foreach (ing_restos($pdo, $desde, $finMes) as $fecha => $resto) {
+        $p = substr($fecha, 0, 7);
+        $porMes[$p]['otro'] = ($porMes[$p]['otro'] ?? 0.0) + $resto;
+    }
     $serie = [];
     for ($i = 12; $i >= 0; $i--) {
         $p     = date('Y-m', strtotime($inicioMes . " -$i months"));
@@ -135,9 +159,10 @@ function ing_resumen(PDO $pdo, string $periodo): array
     $acumulado = $pdo->prepare('SELECT COALESCE(SUM(monto), 0) FROM ingresos WHERE fecha >= ? AND fecha < ?');
     $anio      = (int)substr($periodo, 0, 4);
     $acumulado->execute([$anio . '-01-01', $finMes]);
-    $esteAnio = (float)$acumulado->fetchColumn();
-    $acumulado->execute([($anio - 1) . '-01-01', date('Y-m-d', strtotime($finMes . ' -1 year'))]);
-    $anioAnterior = (float)$acumulado->fetchColumn();
+    $esteAnio = (float)$acumulado->fetchColumn() + array_sum(ing_restos($pdo, $anio . '-01-01', $finMes));
+    $finAnterior = date('Y-m-d', strtotime($finMes . ' -1 year'));
+    $acumulado->execute([($anio - 1) . '-01-01', $finAnterior]);
+    $anioAnterior = (float)$acumulado->fetchColumn() + array_sum(ing_restos($pdo, ($anio - 1) . '-01-01', $finAnterior));
 
     return [
         'ok'                      => true,
@@ -207,6 +232,34 @@ function ing_guardar(PDO $pdo, array $admin, array $entrada): void
     responder(['ok' => true, 'guardados' => count($limpios)]);
 }
 
+/** Guarda los totales del cuaderno de varios días juntos (una página del libro). */
+function ing_guardar_cuaderno(PDO $pdo, array $entrada): void
+{
+    $dias = $entrada['dias'] ?? null;
+    if (!is_array($dias) || !$dias || count($dias) > 80) {
+        fallar('No hay totales para guardar.');
+    }
+    $limpios = [];
+    foreach ($dias as $d) {
+        $fecha = is_array($d) ? ing_fecha_valida($d['fecha'] ?? null) : null;
+        $total = is_array($d) ? monto_o_null($d['total'] ?? null) : null;
+        if ($fecha === null) {
+            fallar('Hay un renglón sin fecha o con una fecha fuera de rango.', 422);
+        }
+        if ($total === null) {
+            fallar('Escribí el total de cada renglón.', 422);
+        }
+        $limpios[$fecha] = $total;
+    }
+    $pdo->beginTransaction();
+    $alta = $pdo->prepare('INSERT INTO ingresos_dias (fecha, total_cuaderno) VALUES (?, ?) ON DUPLICATE KEY UPDATE total_cuaderno = VALUES(total_cuaderno)');
+    foreach ($limpios as $fecha => $total) {
+        $alta->execute([$fecha, $total]);
+    }
+    $pdo->commit();
+    responder(['ok' => true, 'guardados' => count($limpios)]);
+}
+
 function ing_editar(PDO $pdo, array $entrada): void
 {
     $id = filter_var($entrada['id'] ?? null, FILTER_VALIDATE_INT);
@@ -257,20 +310,35 @@ function ing_limpiar_persona($v): string
 }
 
 /**
- * Lee con Claude las fotos de un día: el cuaderno con los totales y la planilla con el
- * detalle por persona. Devuelve los movimientos para revisar antes de guardar.
+ * Lee con Claude las fotos de lo físico. Pueden ser de dos clases, juntas o por separado:
+ *   - una página del libro, con un renglón por reunión (fecha y total del día);
+ *   - la planilla de una reunión, con el detalle de cuánto aportó cada persona.
+ * Devuelve los totales del libro y los movimientos de la planilla para revisar antes de guardar.
  */
 function ing_leer_dia(PDO $pdo, array $config, array $archivos): array
 {
     $esquema = [
         'type'       => 'object',
         'properties' => [
-            'es_valido'      => ['type' => 'boolean', 'description' => 'true si las fotos muestran diezmos u ofrendas de una reunión y se pueden leer.'],
-            'fecha'          => ['type' => 'string', 'description' => 'Fecha de la reunión en formato AAAA-MM-DD. Vacío si no figura.'],
-            'total_cuaderno' => ['type' => 'number', 'description' => 'Total general del día tal como está escrito (suma de diezmos, ofrendas y misiones). 0 si no hay un total general escrito.'],
-            'movimientos'    => [
-                'type'  => 'array',
-                'items' => [
+            'es_valido'        => ['type' => 'boolean', 'description' => 'true si las fotos muestran ingresos de reuniones (totales por día o detalle por persona) y se pueden leer.'],
+            'totales_cuaderno' => [
+                'type'        => 'array',
+                'description' => 'Un elemento por cada renglón del libro o total general de un día que esté escrito.',
+                'items'       => [
+                    'type'       => 'object',
+                    'properties' => [
+                        'fecha' => ['type' => 'string', 'description' => 'Fecha de la reunión en formato AAAA-MM-DD.'],
+                        'total' => ['type' => 'number', 'description' => 'Total del día tal como está escrito, con punto decimal y sin separador de miles.'],
+                    ],
+                    'required'             => ['fecha', 'total'],
+                    'additionalProperties' => false,
+                ],
+            ],
+            'fecha'       => ['type' => 'string', 'description' => 'Fecha (AAAA-MM-DD) de la reunión a la que corresponde el detalle por persona. Vacío si no hay detalle o no figura.'],
+            'movimientos' => [
+                'type'        => 'array',
+                'description' => 'Detalle de una sola reunión. Vacío si las fotos solo traen totales por día.',
+                'items'       => [
                     'type'       => 'object',
                     'properties' => [
                         'tipo'    => ['type' => 'string', 'enum' => ING_TIPOS],
@@ -281,33 +349,34 @@ function ing_leer_dia(PDO $pdo, array $config, array $archivos): array
                     'additionalProperties' => false,
                 ],
             ],
-            'notas' => ['type' => 'string', 'description' => 'Una o dos frases en español rioplatense para quien revisa: qué estaba dudoso o ilegible, o si las sumas no coinciden con los totales escritos. Vacío si no hay nada que aclarar.'],
+            'notas' => ['type' => 'string', 'description' => 'Una o dos frases en español rioplatense para quien revisa: qué estaba dudoso o ilegible. Vacío si no hay nada que aclarar.'],
         ],
-        'required'             => ['es_valido', 'fecha', 'total_cuaderno', 'movimientos', 'notas'],
+        'required'             => ['es_valido', 'totales_cuaderno', 'fecha', 'movimientos', 'notas'],
         'additionalProperties' => false,
     ];
 
     $instrucciones = "Sos el asistente del panel de finanzas de una iglesia en Argentina. "
-        . "Te paso las fotos de lo que se recibió en efectivo en una reunión: suele haber una hoja de cuaderno con los totales del día "
-        . "y una planilla con el detalle de cuánto diezmó cada persona. Todas las fotos son del mismo día. Hoy es " . date('Y-m-d') . ".\n\n"
-        . "Cómo armar los movimientos:\n"
+        . "Te paso fotos de lo que se recibió en efectivo en las reuniones. Hoy es " . date('Y-m-d') . ". Puede haber dos clases de hoja, juntas o por separado:\n\n"
+        . "1) El LIBRO o cuaderno: una página con un renglón por reunión. Cada renglón tiene la fecha, el día (por ejemplo \"Domingo\"), el total recibido ese día "
+        . "y las firmas de quienes contaron. Por cada renglón legible devolvé un elemento en totales_cuaderno con la fecha y el total. "
+        . "Las firmas y los nombres que las acompañan no son aportes: ignoralos. Una página del libro sola es un archivo válido, aunque no tenga detalle por persona.\n\n"
+        . "2) La PLANILLA de una reunión: el detalle de cuánto aportó cada persona ese día. Devolvé ese detalle en movimientos y la fecha de esa reunión en fecha:\n"
         . "- Diezmos (tipo \"diezmo\"): un movimiento por cada persona, con su nombre tal como está escrito y su importe.\n"
-        . "- Ofrenda general (tipo \"ofrenda\"): se cuenta sin detalle. Devolvé un solo movimiento con el total y la persona vacía.\n"
-        . "- Ofrenda de misiones (tipo \"mision\"): un movimiento por cada persona que figure. Si solo está el total, un movimiento con la persona vacía.\n"
-        . "- Cualquier otro ingreso que figure aparte (tipo \"otro\"): un movimiento con una descripción corta en el campo persona.\n"
-        . "- Si de los diezmos o de misiones solo tenés el total y no el detalle por persona, devolvé un movimiento con ese total y la persona vacía.\n"
-        . "- No repitas: si una persona aparece en la planilla y también en el cuaderno con el mismo importe, es un solo movimiento. "
-        . "Los totales y subtotales escritos no son movimientos.\n"
-        . "- total_cuaderno: el total general del día tal como está escrito. No lo calcules vos; si no está escrito, poné 0.\n"
-        . "- Montos: en Argentina el punto separa miles y la coma los decimales (1.234,50 es mil doscientos treinta y cuatro con cincuenta). Devolvelos como número: 1234.5.\n"
-        . "- Fecha: viene como día/mes/año. Si falta el año, usá el más reciente que no quede en el futuro. Si no hay fecha, dejala vacía.\n"
-        . "- Si un nombre o un importe no se lee con seguridad, copiá lo que se entienda y avisá en las notas cuál es. "
-        . "Si un importe es directamente ilegible, dejá ese renglón afuera y avisá. Una persona revisa todo antes de guardar.\n"
-        . "- Si las fotos no muestran ingresos de este tipo o no se pueden leer, respondé es_valido en false y movimientos vacío.";
+        . "- Ofrenda general (tipo \"ofrenda\"): se cuenta sin detalle. Un solo movimiento con el total y la persona vacía.\n"
+        . "- Ofrenda de misiones (tipo \"mision\"): un movimiento por cada persona que figure; si solo está el total, uno con la persona vacía.\n"
+        . "- Otro ingreso que figure aparte (tipo \"otro\"): un movimiento con una descripción corta en el campo persona.\n"
+        . "- Los totales y subtotales escritos no son movimientos. Si la planilla trae escrito el total general del día, agregalo también a totales_cuaderno con su fecha.\n"
+        . "- El detalle es de una sola reunión. Si hubiera planillas de más de un día, usá la más reciente y avisá en las notas.\n\n"
+        . "Para todo:\n"
+        . "- Montos: en Argentina el punto separa miles y la coma los decimales (1.368.300 es un millón trescientos sesenta y ocho mil trescientos). Devolvelos como número: 1368300.\n"
+        . "- Fechas: vienen como día/mes/año, a veces con el año en dos cifras (13/09/26 es 2026-09-13). Si falta el año, usá el más reciente que no quede en el futuro.\n"
+        . "- La letra es manuscrita. Si una cifra no se lee con seguridad, copiá lo que mejor se entienda y decí en las notas qué renglón revisar. "
+        . "Si es directamente ilegible, dejá ese renglón afuera y avisá. Una persona revisa todo antes de guardar.\n"
+        . "- Si las fotos no muestran nada de esto o no se pueden leer, respondé es_valido en false, con las dos listas vacías.";
 
     $r = claude_extraer($config, $archivos, $instrucciones, $esquema, 8000, 110);
 
-    $fecha = ing_fecha_valida($r['fecha'] ?? null) ?? '';
+    $fecha  = ing_fecha_valida($r['fecha'] ?? null) ?? '';
     $existe = $pdo->prepare("SELECT COUNT(*) FROM ingresos WHERE canal = 'fisico' AND fecha = ? AND tipo = ? AND monto = ? AND COALESCE(persona, '') = ?");
     $movimientos = [];
     foreach (is_array($r['movimientos'] ?? null) ? $r['movimientos'] : [] as $m) {
@@ -328,12 +397,26 @@ function ing_leer_dia(PDO $pdo, array $config, array $archivos): array
         $movimientos[] = ['fecha' => $fecha, 'tipo' => $tipo, 'persona' => $persona, 'monto' => $monto, 'duplicado' => $duplicado];
     }
 
+    $totales = [];
+    foreach (is_array($r['totales_cuaderno'] ?? null) ? $r['totales_cuaderno'] : [] as $t) {
+        $f     = is_array($t) ? ing_fecha_valida($t['fecha'] ?? null) : null;
+        $total = is_array($t) && is_numeric($t['total'] ?? null) ? monto_o_null((float)$t['total']) : null;
+        if ($f !== null && $total !== null && count($totales) < 80) {
+            $totales[$f] = $total;
+        }
+    }
+    ksort($totales);
+    $lista = [];
+    foreach ($totales as $f => $total) {
+        $lista[] = ['fecha' => $f, 'total' => $total];
+    }
+
     return [
-        'es_valido'      => !empty($r['es_valido']) && count($movimientos) > 0,
-        'fecha'          => $fecha,
-        'total_cuaderno' => monto_o_null(is_numeric($r['total_cuaderno'] ?? null) ? (float)$r['total_cuaderno'] : null),
-        'movimientos'    => $movimientos,
-        'notas'          => mb_substr(trim((string)($r['notas'] ?? '')), 0, 400),
+        'es_valido'   => !empty($r['es_valido']) && (count($movimientos) > 0 || count($lista) > 0),
+        'fecha'       => $fecha,
+        'movimientos' => $movimientos,
+        'totales'     => $lista,
+        'notas'       => mb_substr(trim((string)($r['notas'] ?? '')), 0, 400),
     ];
 }
 

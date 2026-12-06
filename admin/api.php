@@ -4,7 +4,7 @@
  *   GET  api.php?accion=mes&periodo=AAAA-MM | ingresos&periodo=AAAA-MM
  *   POST api.php?accion=login | logout | marcar | guardar_servicio | borrar_servicio | leer_factura
  *        | revisar_correo | resolver_recibida
- *        | guardar_ingresos | editar_ingreso | borrar_ingreso | borrar_grupo_ingresos | leer_dia | leer_mp
+ *        | guardar_ingresos | guardar_cuaderno | editar_ingreso | borrar_ingreso | borrar_grupo_ingresos | leer_dia | leer_mp
  * Todo salvo "login" exige sesión de administrador; los POST exigen además el token CSRF.
  */
 declare(strict_types=1);
@@ -321,6 +321,10 @@ try {
         case 'guardar_ingresos':
             ing_tabla($pdo);
             ing_guardar($pdo, $admin, $entrada);
+
+        case 'guardar_cuaderno':
+            ing_tabla($pdo);
+            ing_guardar_cuaderno($pdo, $entrada);
 
         case 'editar_ingreso':
             ing_editar($pdo, $entrada);
