@@ -3,12 +3,16 @@
  * API del panel de Finanzas. Responde siempre JSON.
  *   GET  api.php?accion=mes&periodo=AAAA-MM | ingresos&periodo=AAAA-MM
  *   POST api.php?accion=login | logout | marcar | guardar_servicio | borrar_servicio | leer_factura
- *        | guardar_ingresos | editar_ingreso | borrar_ingreso | leer_ingresos
+ *        | revisar_correo | resolver_recibida
+ *        | guardar_ingresos | editar_ingreso | borrar_ingreso | borrar_grupo_ingresos | leer_dia | leer_mp
  * Todo salvo "login" exige sesión de administrador; los POST exigen además el token CSRF.
  */
 declare(strict_types=1);
 
 require __DIR__ . '/lib.php';
+require __DIR__ . '/claude.php';
+require __DIR__ . '/servicios.php';
+require __DIR__ . '/correo.php';
 require __DIR__ . '/ingresos.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -27,181 +31,11 @@ function fallar(string $mensaje, int $codigo = 400): void
     responder(['ok' => false, 'error' => $mensaje], $codigo);
 }
 
-/** Valida un período AAAA-MM dentro de un rango razonable. */
-function periodo_valido($p): ?string
-{
-    if (!is_string($p) || !preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $p)) {
-        return null;
-    }
-    $max = date('Y-m', strtotime('first day of +12 months'));
-    return ($p >= '2024-01' && $p <= $max) ? $p : null;
-}
-
-/** Fecha de vencimiento de un día dado dentro de un período (ajusta meses cortos). */
-function fecha_en_periodo(string $periodo, int $dia): string
-{
-    $diasDelMes = (int)date('t', strtotime($periodo . '-01'));
-    return sprintf('%s-%02d', $periodo, max(1, min($dia, $diasDelMes)));
-}
-
-/** Crea las filas del mes para los servicios activos que todavía no la tengan. */
-function generar_mes(PDO $pdo, string $periodo): void
-{
-    $servicios = $pdo->prepare(
-        "SELECT id, dia_vencimiento FROM servicios
-         WHERE activo = 1 AND DATE_FORMAT(creado_en, '%Y-%m') <= ?"
-    );
-    $servicios->execute([$periodo]);
-    $alta = $pdo->prepare('INSERT IGNORE INTO pagos (servicio_id, periodo, vencimiento) VALUES (?, ?, ?)');
-    foreach ($servicios as $s) {
-        $alta->execute([$s['id'], $periodo, fecha_en_periodo($periodo, (int)$s['dia_vencimiento'])]);
-    }
-}
-
 /**
- * Envía una foto o PDF a Claude con las instrucciones dadas y devuelve el JSON
- * que respeta $esquema. La API key vive en config.php ('anthropic_key').
+ * Valida los archivos subidos para leer con Claude y descuenta una lectura del tope diario.
+ * Devuelve [config, archivos], con cada archivo como ['base64' => ..., 'tipo' => mime].
  */
-function claude_extraer(array $config, string $base64, string $tipo, string $instrucciones, array $esquema): array
-{
-    $archivo = $tipo === 'application/pdf'
-        ? ['type' => 'document', 'source' => ['type' => 'base64', 'media_type' => $tipo, 'data' => $base64]]
-        : ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $tipo, 'data' => $base64]];
-
-    $cuerpo = [
-        'model'         => 'claude-opus-5-5',
-        'max_tokens'    => 4000,
-        'fallbacks'     => 'default',
-        'output_config' => [
-            'effort' => 'low',
-            'format' => ['type' => 'json_schema', 'schema' => $esquema],
-        ],
-        'messages' => [[
-            'role'    => 'user',
-            'content' => [$archivo, ['type' => 'text', 'text' => $instrucciones]],
-        ]],
-    ];
-
-    $base = rtrim((string)($config['anthropic_base_url'] ?? 'https://api.anthropic.com'), '/');
-    $ch   = curl_init($base . '/v1/messages');
-    curl_setopt_array($ch, [
-        CURLOPT_POST           => true,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT        => 75,
-        CURLOPT_HTTPHEADER     => [
-            'Content-Type: application/json',
-            'x-api-key: ' . $config['anthropic_key'],
-            'anthropic-version: 2026-10-21',
-            'anthropic-beta: server-side-fallback-2026-07-01',
-        ],
-        CURLOPT_POSTFIELDS => json_encode($cuerpo, JSON_UNESCAPED_UNICODE),
-    ]);
-    $respuesta = curl_exec($ch);
-    $estado    = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $fallo     = curl_error($ch);
-    curl_close($ch);
-
-    if ($respuesta === false) {
-        error_log('Panel finanzas - Claude sin conexión: ' . $fallo);
-        fallar('No pudimos conectar con Claude. Probá de nuevo en un minuto.', 502);
-    }
-    $datos = json_decode((string)$respuesta, true);
-
-    if ($estado !== 200 || !is_array($datos)) {
-        $tipoError = is_array($datos) ? (string)($datos['error']['type'] ?? '') : '';
-        $detalle   = is_array($datos) ? (string)($datos['error']['message'] ?? '') : '';
-        error_log("Panel finanzas - Claude respondió $estado $tipoError: $detalle");
-        if ($estado === 401 || $estado === 403) {
-            fallar('La API key de Claude no es válida o no tiene permiso. Revisá "anthropic_key" en config.php.', 502);
-        }
-        if ($estado === 429 || $estado === 529) {
-            fallar('Claude está con mucha demanda. Esperá un minuto y probá de nuevo.', 503);
-        }
-        if ($estado === 400 && stripos($detalle, 'credit') !== false) {
-            fallar('La cuenta de Claude se quedó sin crédito. Cargá saldo en platform.claude.com (Billing).', 502);
-        }
-        if ($estado === 413) {
-            fallar('El archivo es demasiado pesado. Probá con una foto más chica.', 413);
-        }
-        fallar('Claude no pudo leer el archivo. Probá de nuevo o cargá los datos a mano.', 502);
-    }
-
-    if (($datos['stop_reason'] ?? '') !== 'end_turn') {
-        error_log('Panel finanzas - Claude cortó con stop_reason=' . ($datos['stop_reason'] ?? '?'));
-        fallar('Claude no pudo leer el archivo. Probá con otra foto o cargá los datos a mano.', 502);
-    }
-
-    $texto = '';
-    foreach ($datos['content'] ?? [] as $bloque) {
-        if (($bloque['type'] ?? '') === 'text') {
-            $texto .= $bloque['text'];
-        }
-    }
-    $f = json_decode($texto, true);
-    if (!is_array($f)) {
-        error_log('Panel finanzas - respuesta de Claude sin JSON válido');
-        fallar('Claude no pudo leer el archivo. Probá con otra foto o cargá los datos a mano.', 502);
-    }
-    return $f;
-}
-
-/**
- * Lee una factura (foto o PDF) con Claude y devuelve los datos para precargar el formulario.
- * La API key vive en config.php ('anthropic_key'); el archivo no se guarda en el servidor.
- */
-function leer_factura_con_claude(array $config, string $base64, string $tipo): array
-{
-    $esquema = [
-        'type'       => 'object',
-        'properties' => [
-            'es_factura'  => ['type' => 'boolean', 'description' => 'true si el archivo es una factura o boleta de un servicio y se puede leer.'],
-            'servicio'    => ['type' => 'string', 'description' => 'Nombre corto del servicio: Luz, Gas, Agua, Internet, Teléfono, ABL, Seguro, Alarma, etc.'],
-            'empresa'     => ['type' => 'string', 'description' => 'Empresa u organismo que emite la factura. Vacío si no figura.'],
-            'referencia'  => ['type' => 'string', 'description' => 'Número que se usa para pagar o identificar la cuenta, tal como figura impreso. Vacío si no figura.'],
-            'vencimiento' => ['type' => 'string', 'description' => 'Fecha del primer vencimiento en formato AAAA-MM-DD. Vacío si no figura o no se lee con seguridad.'],
-            'notas'       => ['type' => 'string', 'description' => 'Una frase breve en español rioplatense para quien carga el dato: qué número se tomó como referencia y cualquier dato dudoso o ilegible. Vacío si no hay nada que aclarar.'],
-        ],
-        'required'             => ['es_factura', 'servicio', 'empresa', 'referencia', 'vencimiento', 'notas'],
-        'additionalProperties' => false,
-    ];
-
-    $instrucciones = "Sos el asistente del panel de finanzas de una iglesia en Argentina. "
-        . "Te paso la factura de un servicio (foto o PDF) y necesito los datos para registrar el pago. Hoy es " . date('Y-m-d') . ".\n\n"
-        . "Cómo elegir cada dato:\n"
-        . "- Referencia: si la factura trae un código de pago electrónico (Pago Mis Cuentas, Link Pagos, Banelco), usá ese, porque es el que se tipea para pagar. "
-        . "Si no, usá el número de cliente, cuenta, contrato, suministro, NIS o partida. No uses el número de factura ni el CUIT. Copialo tal cual está impreso.\n"
-        . "- Vencimiento: si hay primer y segundo vencimiento, usá el primero. Las fechas argentinas vienen como día/mes/año.\n"
-        . "- Si un dato no figura o no se llega a leer, dejalo vacío y avisá en las notas. Es preferible un campo vacío a un número adivinado, "
-        . "porque una persona va a revisar el formulario antes de guardar.\n"
-        . "- Si el archivo no es una factura de un servicio, o está tan borroso que no se puede leer, respondé es_factura en false.";
-
-    $f = claude_extraer($config, $base64, $tipo, $instrucciones, $esquema);
-
-    $limpio = static function ($v, int $max): string {
-        return mb_substr(trim(is_string($v) ? $v : ''), 0, $max);
-    };
-    $vence = $limpio($f['vencimiento'] ?? '', 10);
-    $fecha = DateTime::createFromFormat('!Y-m-d', $vence);
-    if (!$fecha || $fecha->format('Y-m-d') !== $vence) {
-        $vence = '';
-    }
-
-    return [
-        'es_factura'  => !empty($f['es_factura']),
-        'servicio'    => $limpio($f['servicio'] ?? '', 80),
-        'empresa'     => $limpio($f['empresa'] ?? '', 80),
-        'referencia'  => $limpio($f['referencia'] ?? '', 60),
-        'vencimiento' => $vence,
-        'notas'       => $limpio($f['notas'] ?? '', 300),
-    ];
-}
-
-/**
- * Valida el archivo subido para leer con Claude y descuenta una lectura del tope diario.
- * Devuelve [config, base64, tipo].
- */
-function preparar_lectura(array $entrada): array
+function preparar_lectura(array $entrada, int $maxArchivos = 1): array
 {
     $config = fin_config();
     if (empty($config['anthropic_key'])) {
@@ -217,28 +51,41 @@ function preparar_lectura(array $entrada): array
         fallar('Llegaste al máximo de ' . FIN_MAX_LECTURAS_DIA . ' lecturas con foto por día. Lo demás cargalo a mano.', 429);
     }
 
-    $tipo   = (string)($entrada['tipo'] ?? '');
-    $base64 = (string)($entrada['archivo'] ?? '');
-    if (!in_array($tipo, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
-        fallar('Subí una foto (JPG, PNG o WebP) o un PDF.', 415);
+    // Un archivo ({archivo, tipo}) o varios ({archivos: [{archivo, tipo}, ...]}).
+    $crudos = $entrada['archivos'] ?? [['archivo' => $entrada['archivo'] ?? '', 'tipo' => $entrada['tipo'] ?? '']];
+    if (!is_array($crudos) || !$crudos || count($crudos) > $maxArchivos) {
+        fallar($maxArchivos === 1 ? 'Subí un solo archivo.' : 'Subí entre 1 y ' . $maxArchivos . ' fotos o archivos por vez.', 422);
     }
-    $binario = base64_decode($base64, true);
-    if ($binario === false || $binario === '') {
-        fallar('No pudimos leer el archivo. Probá de nuevo.');
-    }
-    if (strlen($binario) > 5 * 1024 * 1024) {
-        fallar('El archivo pesa más de 5 MB. Probá con una foto más chica.', 413);
-    }
-    $real = (new finfo(FILEINFO_MIME_TYPE))->buffer($binario);
-    if ($real !== $tipo) {
-        fallar('El archivo no parece ser una foto o un PDF válido.', 415);
+    $archivos = [];
+    $pesoTotal = 0;
+    foreach ($crudos as $crudo) {
+        $tipo   = is_array($crudo) ? (string)($crudo['tipo'] ?? '') : '';
+        $base64 = is_array($crudo) ? (string)($crudo['archivo'] ?? '') : '';
+        if (!in_array($tipo, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
+            fallar('Subí fotos (JPG, PNG o WebP) o un PDF.', 415);
+        }
+        $binario = base64_decode($base64, true);
+        if ($binario === false || $binario === '') {
+            fallar('No pudimos leer el archivo. Probá de nuevo.');
+        }
+        if (strlen($binario) > 5 * 1024 * 1024) {
+            fallar('Un archivo pesa más de 5 MB. Probá con una foto más chica.', 413);
+        }
+        if ((new finfo(FILEINFO_MIME_TYPE))->buffer($binario) !== $tipo) {
+            fallar('El archivo no parece ser una foto o un PDF válido.', 415);
+        }
+        $pesoTotal += strlen($binario);
+        $archivos[] = ['base64' => $base64, 'tipo' => $tipo];
     }
     unset($binario);
+    if ($pesoTotal > 12 * 1024 * 1024) {
+        fallar('Los archivos juntos pesan más de 12 MB. Subilos en dos tandas.', 413);
+    }
 
     $_SESSION['lecturas']++;
-    session_write_close(); // la llamada tarda unos segundos: no bloquear otras pestañas
-    set_time_limit(100);
-    return [$config, $base64, $tipo];
+    session_write_close(); // la llamada tarda: no bloquear otras pestañas
+    set_time_limit(200);
+    return [$config, $archivos];
 }
 
 if (fin_config() === null) {
@@ -321,10 +168,11 @@ try {
             if ($periodo === null) {
                 fallar('Mes inválido.');
             }
+            srv_preparar($pdo);
             generar_mes($pdo, $periodo);
 
             $lista = $pdo->prepare(
-                'SELECT s.id, s.nombre, s.detalle, s.referencia, p.vencimiento, p.pagado_en,
+                'SELECT s.id, s.nombre, s.detalle, s.referencia, p.vencimiento, p.pagado_en, p.monto,
                         (SELECT MAX(p2.pagado_en) FROM pagos p2
                           WHERE p2.servicio_id = s.id AND p2.periodo <= p.periodo) AS ultimo_pago
                  FROM pagos p
@@ -338,16 +186,31 @@ try {
             $anterior = date('Y-m', strtotime($periodo . '-01 -1 month'));
             $primer   = $pdo->prepare('SELECT MIN(pagado_en) FROM pagos WHERE periodo = ?');
             $primer->execute([$anterior]);
+            $gastoAnterior = $pdo->prepare('SELECT COALESCE(SUM(monto), 0) FROM pagos WHERE periodo = ?');
+            $gastoAnterior->execute([$anterior]);
+
+            // Facturas que llegaron por email y no se pudieron asociar solas a un servicio.
+            $recibidas = $pdo->query(
+                "SELECT id, DATE(recibido_en) AS recibido, remitente, asunto, servicio, empresa, referencia, vencimiento, monto, nota
+                 FROM facturas_recibidas WHERE estado = 'pendiente' ORDER BY recibido_en DESC LIMIT 20"
+            )->fetchAll();
 
             responder([
                 'ok'                   => true,
                 'periodo'              => $periodo,
                 'hoy'                  => date('Y-m-d'),
                 'servicios'            => array_map(static function (array $f): array {
-                    $f['id'] = (int)$f['id'];
+                    $f['id']    = (int)$f['id'];
+                    $f['monto'] = $f['monto'] === null ? null : (float)$f['monto'];
                     return $f;
                 }, $lista->fetchAll()),
                 'primer_pago_anterior' => $primer->fetchColumn() ?: null,
+                'gasto_anterior'       => (float)$gastoAnterior->fetchColumn(),
+                'recibidas'            => array_map(static function (array $f): array {
+                    $f['id']    = (int)$f['id'];
+                    $f['monto'] = $f['monto'] === null ? null : (float)$f['monto'];
+                    return $f;
+                }, $recibidas),
             ]);
 
         case 'marcar':
@@ -383,6 +246,14 @@ try {
                 fallar('Elegí una fecha de vencimiento dentro del mes que estás viendo.', 422);
             }
             $dia = (int)$f->format('j');
+            $monto = null;
+            if (($entrada['monto'] ?? null) !== null) {
+                $monto = monto_o_null($entrada['monto']);
+                if ($monto === null) {
+                    fallar('El monto tiene que ser un número mayor que cero, o quedar vacío.', 422);
+                }
+            }
+            srv_preparar($pdo);
 
             $pdo->beginTransaction();
             if ($id) {
@@ -394,9 +265,15 @@ try {
                 $id = (int)$pdo->lastInsertId();
             }
             $pdo->prepare(
-                'INSERT INTO pagos (servicio_id, periodo, vencimiento) VALUES (?, ?, ?)
-                 ON DUPLICATE KEY UPDATE vencimiento = VALUES(vencimiento)'
-            )->execute([$id, $periodo, $vence]);
+                'INSERT INTO pagos (servicio_id, periodo, vencimiento, monto) VALUES (?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE vencimiento = VALUES(vencimiento), monto = VALUES(monto)'
+            )->execute([$id, $periodo, $vence, $monto]);
+            // Si venía de una factura recibida por email, deja de estar pendiente.
+            $recibida = filter_var($entrada['recibida_id'] ?? null, FILTER_VALIDATE_INT);
+            if ($recibida) {
+                $pdo->prepare("UPDATE facturas_recibidas SET estado = 'aplicada', servicio_id = ? WHERE id = ? AND estado = 'pendiente'")
+                    ->execute([$id, $recibida]);
+            }
             $pdo->commit();
             responder(['ok' => true, 'id' => $id]);
 
@@ -413,8 +290,25 @@ try {
             responder(['ok' => true]);
 
         case 'leer_factura':
-            [$config, $base64, $tipo] = preparar_lectura($entrada);
-            responder(['ok' => true, 'factura' => leer_factura_con_claude($config, $base64, $tipo)]);
+            [$config, $archivos] = preparar_lectura($entrada);
+            responder(['ok' => true, 'factura' => leer_factura_con_claude($config, $archivos)]);
+
+        case 'revisar_correo':
+            session_write_close();
+            set_time_limit(280);
+            $r = correo_revisar($pdo, fin_config());
+            if (!$r['ok']) {
+                fallar($r['mensaje'], 502);
+            }
+            responder(['ok' => true, 'mensaje' => $r['mensaje']]);
+
+        case 'resolver_recibida':
+            $id = filter_var($entrada['id'] ?? null, FILTER_VALIDATE_INT);
+            if (!$id) {
+                fallar('Datos inválidos.');
+            }
+            $pdo->prepare("UPDATE facturas_recibidas SET estado = 'descartada' WHERE id = ? AND estado = 'pendiente'")->execute([$id]);
+            responder(['ok' => true]);
 
         case 'ingresos':
             $periodo = periodo_valido($_GET['periodo'] ?? date('Y-m'));
@@ -434,14 +328,24 @@ try {
         case 'borrar_ingreso':
             ing_borrar($pdo, $entrada);
 
-        case 'leer_ingresos':
-            [$config, $base64, $tipo] = preparar_lectura($entrada);
+        case 'borrar_grupo_ingresos':
+            ing_borrar_grupo($pdo, $entrada);
+
+        case 'leer_dia':
+            [$config, $archivos] = preparar_lectura($entrada, 4);
             ing_tabla($pdo);
-            responder(['ok' => true, 'lectura' => ing_leer_foto($pdo, $config, $base64, $tipo)]);
+            responder(['ok' => true, 'lectura' => ing_leer_dia($pdo, $config, $archivos)]);
+
+        case 'leer_mp':
+            [$config, $archivos] = preparar_lectura($entrada, 4);
+            ing_tabla($pdo);
+            responder(['ok' => true, 'lectura' => ing_leer_mp($pdo, $config, $archivos)]);
 
         default:
             fallar('Acción desconocida.', 404);
     }
+} catch (ClaudeError $e) {
+    fallar($e->getMessage(), $e->getCode() ?: 502);
 } catch (Throwable $e) {
     if (isset($pdo) && $pdo->inTransaction()) {
         $pdo->rollBack();

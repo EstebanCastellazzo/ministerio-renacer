@@ -273,9 +273,10 @@ code { font-family: var(--mono); font-size: 0.9em; }
 
 /* ---------- Diezmos y ofrendas ---------- */
 [hidden] { display: none !important; }
-:root { --c-diezmo: #8E72F0; --c-ofrenda: #D9862B; --c-otro: #2E9CCB; }
+:root { --c-diezmo: #8E72F0; --c-ofrenda: #D9862B; --c-mision: #2E9CCB; --c-otro: #D4609A; }
 .c-diezmo { background: var(--c-diezmo); }
 .c-ofrenda { background: var(--c-ofrenda); }
+.c-mision { background: var(--c-mision); }
 .c-otro { background: var(--c-otro); }
 .punto { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; flex: none; }
 #i-total { font-variant-numeric: tabular-nums; }
@@ -352,6 +353,60 @@ code { font-family: var(--mono); font-size: 0.9em; }
 dialog.una .fila { border: 0; padding: 0; background: transparent; }
 dialog.una .fila-cab { display: none; }
 #i-dlg { width: min(520px, calc(100vw - 24px)); }
+
+.modo-dia .c-fecha { display: none; }
+.modo-dia .fila-campos, .modo-mp .fila-campos, .modo-editar .fila-campos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#i-cab-dia { display: grid; }
+
+/* Líneas que se abren: un día de reunión o Mercado Pago del mes */
+.linea {
+  font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%;
+  background: var(--superficie); border: 1px solid var(--linea); border-radius: var(--radio); padding: 14px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: center;
+}
+.linea:hover { border-color: #4B4780; }
+.linea b { font-weight: 700; }
+.linea .monto { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.linea .flecha { color: var(--suave); font-size: 1.2rem; line-height: 1; }
+.linea small { grid-column: 1 / -1; color: var(--suave); font-size: 0.82rem; }
+.linea.mp { border-color: #2B5A78; background: #14233A; }
+.linea.falta { border-style: dashed; }
+
+.control { border-radius: 12px; padding: 10px 14px; font-size: 0.9rem; font-weight: 500; background: #0E2A21; border: 1px solid #14532D; color: #D1FAE5; }
+.control.mal { background: var(--ambar-fondo); border-color: var(--ambar-borde); color: #FDE68A; }
+
+.bloque { background: var(--superficie); border: 1px solid var(--linea); border-radius: var(--radio); padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 6px; }
+.bloque h3 { display: flex; align-items: center; font-size: 1rem; font-weight: 700; }
+.bloque h3 b { margin-left: auto; font-weight: 800; font-variant-numeric: tabular-nums; }
+.gente { list-style: none; margin: 0; padding: 0; }
+.gente li { border-top: 1px solid var(--linea); }
+.gente button {
+  font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; width: 100%; text-align: left;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 46px; padding: 6px 0;
+}
+.gente button:hover span { color: #DDD6FE; }
+.gente span { min-width: 0; overflow-wrap: anywhere; }
+.gente small { display: block; color: var(--suave); font-size: 0.78rem; }
+.gente b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Servicios: monto, gasto del mes y facturas recibidas por email */
+.svc-monto { margin-left: auto; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.torta { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.dona { position: relative; width: 190px; max-width: 100%; }
+.dona svg { display: block; width: 100%; height: auto; transform: rotate(-90deg); }
+.dona div { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+.dona div b { font-size: 1.05rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.dona div span { font-size: 0.72rem; color: var(--suave); }
+.ley { list-style: none; margin: 0; padding: 0; width: 100%; }
+.ley li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 3.2em; gap: 8px; align-items: center; padding: 7px 0; border-top: 1px solid var(--linea); font-size: 0.9rem; }
+.ley i { width: 10px; height: 10px; border-radius: 3px; }
+.ley span { overflow-wrap: anywhere; }
+.ley b { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ley em { font-style: normal; color: var(--suave); text-align: right; font-variant-numeric: tabular-nums; }
+.recibidas { border-color: #2B5A78; background: #14233A; }
+.recibida { display: flex; flex-direction: column; gap: 4px; padding: 12px 0 4px; border-top: 1px solid #2B5A78; overflow-wrap: anywhere; }
+.recibida strong span { font-weight: 500; color: var(--suave); }
+.recibida-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 
 /* ---------- Diálogo ---------- */
 dialog {

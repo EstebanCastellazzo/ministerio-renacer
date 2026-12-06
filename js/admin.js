@@ -71,7 +71,36 @@
   if (!$('lista')) { return; }
 
   /* ================= Tablero ================= */
-  var estado = { periodo: null, hoy: null, servicios: [], primerPagoAnterior: null };
+  var estado = { periodo: null, hoy: null, servicios: [], primerPagoAnterior: null, gastoAnterior: 0, recibidas: [] };
+
+  /* ---------- Plata ---------- */
+  var fmtEntero = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
+  var fmtExacto = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function conCentavos(n) { return Math.round(n * 100) % 100 !== 0; }
+  function pesos(n) { return '$ ' + fmtEntero.format(Math.round(n)); }
+  function pesosExactos(n) { return '$ ' + (conCentavos(n) ? fmtExacto.format(n) : fmtEntero.format(n)); }
+  function paraCampo(n) { return conCentavos(n) ? fmtExacto.format(n) : fmtEntero.format(n); }
+  /* "1.234,50", "$ 1.234", "1234.5" o "1234,5" → número. Devuelve null si no se entiende. */
+  function leerMonto(texto) {
+    var t = String(texto || '').replace(/[$\s]/g, '');
+    if (!t) { return null; }
+    if (t.indexOf(',') !== -1) { t = t.replace(/\./g, '').replace(',', '.'); }
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) { t = t.replace(/\./g, ''); }
+    if (!/^\d+(\.\d{1,2})?$/.test(t)) { return null; }
+    var n = parseFloat(t);
+    return n > 0 ? n : null;
+  }
+  /* Variación entre dos montos: nunca depende solo del color (lleva flecha y palabra). */
+  function variacion(actual, previo) {
+    if (!previo) { return null; }
+    var pct = (actual - previo) / previo * 100;
+    var redondo = Math.abs(pct) >= 10 ? Math.round(pct) : Math.round(pct * 10) / 10;
+    var texto = String(Math.abs(redondo)).replace('.', ',') + ' %';
+    if (redondo === 0) { return { clase: 'igual', texto: 'Igual', frase: 'igual que' }; }
+    return redondo > 0
+      ? { clase: 'sube', texto: '▲ ' + texto, frase: texto + ' más que' }
+      : { clase: 'baja', texto: '▼ ' + texto, frase: texto + ' menos que' };
+  }
 
   function esc(t) {
     return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) {
@@ -122,6 +151,8 @@
       estado.hoy = d.hoy;
       estado.servicios = d.servicios;
       estado.primerPagoAnterior = d.primer_pago_anterior;
+      estado.gastoAnterior = d.gasto_anterior || 0;
+      estado.recibidas = d.recibidas || [];
       pintar();
     }).catch(function (err) {
       $('titulo').textContent = 'No pudimos cargar los servicios';
@@ -178,7 +209,8 @@
           'aria-label="Marcar ' + nombre + ' como pagado"></label>' +
         '<div class="svc-cuerpo">' +
           '<div class="svc-arriba"><h3>' + nombre + (s.detalle ? ' <span>· ' + esc(s.detalle) + '</span>' : '') + '</h3>' +
-            '<span class="pill">' + etiqueta(s) + '</span></div>' +
+            '<span class="pill">' + etiqueta(s) + '</span>' +
+            (s.monto ? '<strong class="svc-monto">' + pesosExactos(s.monto) + '</strong>' : '') + '</div>' +
           '<dl class="svc-datos">' +
             '<div class="ancho"><dt>N° de referencia</dt><dd>' + (s.referencia
               ? '<button type="button" class="ref" data-copiar="' + esc(s.referencia) + '" title="Tocá para copiar">' + esc(s.referencia) + '</button>'
@@ -196,6 +228,94 @@
 
     pintarRecordatorio(lista, faltan, cuenta, esEsteMes);
     pintarCalendario(lista);
+    pintarGasto(lista);
+    pintarRecibidas();
+  }
+
+  /* ---------- Gasto del mes: total y cómo está compuesto ---------- */
+  var COLORES_GASTO = ['#8E72F0', '#3FA66B', '#D9862B', '#2E9CCB', '#D4609A'];
+  function pintarGasto(lista) {
+    var conMonto = lista.filter(function (s) { return s.monto > 0; }).sort(function (a, b) { return b.monto - a.monto; });
+    $('gasto').hidden = !conMonto.length;
+    if (!conMonto.length) { return; }
+    var total = conMonto.reduce(function (a, s) { return a + s.monto; }, 0);
+    var porciones = conMonto.slice(0, conMonto.length > 5 ? 4 : 5).map(function (s) { return { nombre: s.nombre, monto: s.monto }; });
+    if (conMonto.length > 5) {
+      porciones.push({ nombre: 'Otros (' + (conMonto.length - 4) + ')', monto: conMonto.slice(4).reduce(function (a, s) { return a + s.monto; }, 0) });
+    }
+    var radio = 40, largo = 2 * Math.PI * radio, avance = 0;
+    var arcos = porciones.map(function (p, i) {
+      var tramo = p.monto / total * largo;
+      var visible = Math.max(tramo - (porciones.length > 1 ? 2.2 : 0), 0.6);
+      var arco = '<circle cx="60" cy="60" r="' + radio + '" fill="none" stroke="' + COLORES_GASTO[i] + '" stroke-width="18" ' +
+        'stroke-dasharray="' + visible.toFixed(2) + ' ' + (largo - visible).toFixed(2) + '" stroke-dashoffset="' + (-avance).toFixed(2) + '">' +
+        '<title>' + esc(p.nombre) + ': ' + pesos(p.monto) + '</title></circle>';
+      avance += tramo;
+      return arco;
+    }).join('');
+    $('gasto-titulo').textContent = 'Gasto de ' + soloMes(estado.periodo);
+    $('gasto-dona').innerHTML = '<svg viewBox="0 0 120 120" role="img" aria-label="Composición del gasto de ' + esc(nombreMes(estado.periodo)) + '">' + arcos + '</svg>' +
+      '<div><b>' + pesos(total) + '</b><span>total del mes</span></div>';
+    $('gasto-ley').innerHTML = porciones.map(function (p, i) {
+      return '<li><i style="background:' + COLORES_GASTO[i] + '"></i><span>' + esc(p.nombre) + '</span><b>' + pesos(p.monto) + '</b><em>' + Math.round(p.monto / total * 100) + ' %</em></li>';
+    }).join('');
+    var pagado = conMonto.filter(function (s) { return s.pagado_en; }).reduce(function (a, s) { return a + s.monto; }, 0);
+    var sinMonto = lista.length - conMonto.length;
+    var nota = 'Ya pagado: ' + pesos(pagado) + ' · Falta pagar: ' + pesos(total - pagado) + '.';
+    var v = variacion(total, estado.gastoAnterior);
+    if (v) { nota += ' ' + soloMes(moverMes(estado.periodo, -1)).replace(/^./, function (c) { return c.toUpperCase(); }) + ': ' + pesos(estado.gastoAnterior) + ' (' + v.texto + ').'; }
+    if (sinMonto) { nota += ' ' + (sinMonto === 1 ? 'Hay 1 servicio sin monto cargado.' : 'Hay ' + sinMonto + ' servicios sin monto cargado.'); }
+    $('gasto-nota').textContent = nota;
+  }
+
+  /* ---------- Facturas que llegaron por email y hay que revisar ---------- */
+  function pintarRecibidas() {
+    $('recibidas').hidden = !estado.recibidas.length;
+    $('recibidas-lista').innerHTML = estado.recibidas.map(function (r) {
+      var datos = [];
+      if (r.monto) { datos.push(pesosExactos(r.monto)); }
+      if (r.vencimiento) { datos.push('vence el ' + corta(r.vencimiento)); }
+      if (r.referencia) { datos.push('ref. ' + r.referencia); }
+      return '<article class="recibida" data-id="' + r.id + '">' +
+        '<strong>' + esc(r.servicio || r.asunto || 'Factura') + (r.empresa ? ' <span>· ' + esc(r.empresa) + '</span>' : '') + '</strong>' +
+        '<span>' + esc(datos.join(' · ') || 'Sin datos legibles') + '</span>' +
+        '<span class="muted chico">De ' + esc(r.remitente || 'remitente desconocido') + ', recibido el ' + corta(r.recibido) + '</span>' +
+        '<div class="recibida-acciones"><button class="btn btn-primario btn-chico" type="button" data-agregar>Revisar y agregar</button>' +
+        '<button class="btn btn-fantasma btn-chico" type="button" data-descartar>Descartar</button></div>' +
+        '</article>';
+    }).join('');
+  }
+  $('recibidas-lista').addEventListener('click', function (e) {
+    var caja = e.target.closest('.recibida');
+    if (!caja) { return; }
+    var r = estado.recibidas.filter(function (x) { return x.id === +caja.dataset.id; })[0];
+    if (!r) { return; }
+    if (e.target.closest('[data-descartar]')) {
+      api('resolver_recibida', { id: r.id }).then(function () {
+        toast('Factura descartada.');
+        return cargar(estado.periodo);
+      }).catch(function (err) { toast(err.message); });
+    } else if (e.target.closest('[data-agregar]')) {
+      aplicarFactura({
+        es_factura: true, servicio: r.servicio || '', empresa: r.empresa || '', referencia: r.referencia || '',
+        vencimiento: r.vencimiento || '', monto: r.monto, notas: r.nota || ''
+      }, r.id);
+    }
+  });
+  var botonCorreo = $('revisar-correo');
+  if (botonCorreo) {
+    botonCorreo.addEventListener('click', function () {
+      var original = botonCorreo.textContent;
+      botonCorreo.disabled = true;
+      botonCorreo.textContent = 'Revisando la casilla…';
+      api('revisar_correo', {}).then(function (d) {
+        toast(d.mensaje);
+        return cargar(estado.periodo);
+      }).catch(function (err) { toast(err.message); }).then(function () {
+        botonCorreo.disabled = false;
+        botonCorreo.textContent = original;
+      });
+    });
   }
 
   function pintarRecordatorio(lista, faltan, cuenta, esEsteMes) {
@@ -306,11 +426,13 @@
   var dlg = $('dlg');
   var form = $('form-servicio');
   var enEdicion = null;
+  var recibidaEnCurso = null;
   var confirmaBorrado = false;
 
   /* s: servicio a editar (o null para uno nuevo). previo: datos leídos de una factura. */
   function abrirFormulario(s, previo) {
     enEdicion = s || null;
+    recibidaEnCurso = (previo && previo.recibidaId) || null;
     confirmaBorrado = false;
     form.reset();
     $('form-error').hidden = true;
@@ -318,6 +440,7 @@
     $('f-borrar').hidden = !s;
     $('f-borrar').textContent = 'Eliminar';
     $('f-venc-label').textContent = 'Vencimiento de ' + soloMes(estado.periodo);
+    $('f-monto-label').firstChild.textContent = 'Monto de ' + soloMes(estado.periodo) + ' ($) ';
 
     var p = estado.periodo.split('-');
     var ultimo = new Date(Date.UTC(+p[0], +p[1], 0)).getUTCDate();
@@ -330,6 +453,7 @@
       $('f-detalle').value = s.detalle || '';
       $('f-referencia').value = s.referencia || '';
       venc.value = s.vencimiento;
+      $('f-monto').value = s.monto ? paraCampo(s.monto) : '';
     } else {
       venc.value = estado.periodo === estado.hoy.slice(0, 7) ? estado.hoy : venc.min;
     }
@@ -339,6 +463,7 @@
       if (previo.detalle && !(s && s.detalle)) { $('f-detalle').value = previo.detalle; }
       if (previo.referencia) { $('f-referencia').value = previo.referencia; }
       if (previo.vencimiento) { venc.value = previo.vencimiento; }
+      if (previo.monto) { $('f-monto').value = paraCampo(previo.monto); }
       $('form-nota').textContent = previo.nota;
       $('form-nota').hidden = false;
     }
@@ -363,8 +488,11 @@
       nombre: $('f-nombre').value.trim(),
       detalle: $('f-detalle').value.trim(),
       referencia: $('f-referencia').value.trim(),
-      vencimiento: $('f-vencimiento').value
+      vencimiento: $('f-vencimiento').value,
+      monto: leerMonto($('f-monto').value),
+      recibida_id: recibidaEnCurso
     };
+    if ($('f-monto').value.trim() && datos.monto === null) { errorFormulario('Escribí el monto solo con números, por ejemplo 86.400.'); $('f-monto').focus(); return; }
     if (datos.nombre.length < 2) { errorFormulario('Escribí el nombre del servicio.'); $('f-nombre').focus(); return; }
     if (!datos.vencimiento) { errorFormulario('Elegí la fecha de vencimiento.'); $('f-vencimiento').focus(); return; }
 
@@ -435,45 +563,49 @@
     });
   };
 
+  /* ---------- Aplicar los datos de una factura (leída de una foto o recibida por email) ---------- */
+  var soloLetrasYNumeros = function (t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
+
+  var aplicarFactura = function (f, recibidaId) {
+    if (!f.es_factura) {
+      toast('No reconocí una factura en ese archivo. Probá con otra foto, con buena luz y sin recortar.');
+      return;
+    }
+    var destino = f.vencimiento ? f.vencimiento.slice(0, 7) : estado.periodo;
+    var cambio = destino !== estado.periodo;
+    return (cambio ? cargar(destino) : Promise.resolve()).then(function () {
+      var nota = 'Datos leídos de la factura. Revisalos antes de guardar.';
+      var vencimiento = f.vencimiento;
+      if (estado.periodo !== destino) {
+        vencimiento = '';
+        nota += ' No pude ubicar el vencimiento en un mes del panel: elegilo a mano.';
+      } else if (cambio) {
+        nota += ' Vence en ' + nombreMes(destino) + ', así que te llevé a ese mes.';
+      } else if (!vencimiento) {
+        nota += ' No encontré la fecha de vencimiento: elegila a mano.';
+      }
+      if (f.notas) { nota += ' ' + f.notas; }
+
+      // Si el servicio ya está cargado en ese mes, se actualiza en vez de duplicarlo.
+      var ref = soloLetrasYNumeros(f.referencia);
+      var nombre = f.servicio.trim().toLowerCase();
+      var existente = estado.servicios.filter(function (s) {
+        return (ref && soloLetrasYNumeros(s.referencia) === ref) || (nombre && s.nombre.trim().toLowerCase() === nombre);
+      })[0];
+      if (existente) { nota = 'Este servicio ya estaba cargado: se va a actualizar. ' + nota; }
+      if (existente && existente.referencia && ref && soloLetrasYNumeros(existente.referencia) !== ref) {
+        nota += ' Ojo: el número de referencia no es el que tenías cargado (' + existente.referencia + '). Confirmá que la factura sea real antes de guardar.';
+      }
+
+      abrirFormulario(existente || null, {
+        nombre: f.servicio, detalle: f.empresa, referencia: f.referencia, vencimiento: vencimiento, monto: f.monto, nota: nota, recibidaId: recibidaId || null
+      });
+    });
+  };
+
   /* ---------- Cargar con foto de la factura ---------- */
   var botonFactura = $('leer-factura');
   if (botonFactura) {
-    var soloLetrasYNumeros = function (t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
-
-    var aplicarFactura = function (f) {
-      if (!f.es_factura) {
-        toast('No reconocí una factura en ese archivo. Probá con otra foto, con buena luz y sin recortar.');
-        return;
-      }
-      var destino = f.vencimiento ? f.vencimiento.slice(0, 7) : estado.periodo;
-      var cambio = destino !== estado.periodo;
-      return (cambio ? cargar(destino) : Promise.resolve()).then(function () {
-        var nota = 'Datos leídos de la factura. Revisalos antes de guardar.';
-        var vencimiento = f.vencimiento;
-        if (estado.periodo !== destino) {
-          vencimiento = '';
-          nota += ' No pude ubicar el vencimiento en un mes del panel: elegilo a mano.';
-        } else if (cambio) {
-          nota += ' Vence en ' + nombreMes(destino) + ', así que te llevé a ese mes.';
-        } else if (!vencimiento) {
-          nota += ' No encontré la fecha de vencimiento: elegila a mano.';
-        }
-        if (f.notas) { nota += ' ' + f.notas; }
-
-        // Si el servicio ya está cargado en ese mes, se actualiza en vez de duplicarlo.
-        var ref = soloLetrasYNumeros(f.referencia);
-        var nombre = f.servicio.trim().toLowerCase();
-        var existente = estado.servicios.filter(function (s) {
-          return (ref && soloLetrasYNumeros(s.referencia) === ref) || (nombre && s.nombre.trim().toLowerCase() === nombre);
-        })[0];
-        if (existente) { nota = 'Este servicio ya estaba cargado: se va a actualizar. ' + nota; }
-
-        abrirFormulario(existente || null, {
-          nombre: f.servicio, detalle: f.empresa, referencia: f.referencia, vencimiento: vencimiento, nota: nota
-        });
-      });
-    };
-
     var entradaArchivo = $('archivo-factura');
     botonFactura.addEventListener('click', function () { entradaArchivo.click(); });
     entradaArchivo.addEventListener('change', function () {
@@ -505,6 +637,7 @@
   /* ---------- Pestañas: Servicios / Diezmos y ofrendas ---------- */
   window.RenacerAdmin = {
     $: $, api: api, esc: esc, toast: toast, prepararArchivo: prepararArchivo,
+    pesos: pesos, pesosExactos: pesosExactos, paraCampo: paraCampo, leerMonto: leerMonto, variacion: variacion,
     MESES: MESES, MES_CORTO: MES_CORTO, nombreMes: nombreMes, soloMes: soloMes, moverMes: moverMes,
     alMostrar: {}
   };

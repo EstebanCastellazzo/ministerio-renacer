@@ -54,7 +54,7 @@ Queda un ícono "Finanzas" que abre el panel a pantalla completa.
 
 Con una API key de Claude, el panel suma el botón **Cargar con foto de la
 factura**: sacás la foto (o subís el PDF) y el formulario aparece completo con
-servicio, empresa, número de referencia y vencimiento para que lo revises y guardes.
+servicio, empresa, número de referencia, vencimiento y monto para que lo revises y guardes.
 
 1. Entrá a `platform.claude.com` → **API keys** → **Create key** (nombre sugerido: `Renacer`).
    En **Billing** tiene que haber crédito cargado.
@@ -77,23 +77,84 @@ A tener en cuenta:
 
 ## Diezmos y ofrendas
 
-La pestaña **Diezmos y ofrendas** lleva los ingresos de la iglesia y arma sola el
-resumen: total del mes, cuánto fue de diezmos, ofrendas y otros, gráfico de los
-últimos 12 meses, crecimiento (contra el mes anterior, contra el mismo mes del año
-pasado y acumulado del año) y una tabla mes por mes.
+La pestaña **Diezmos y ofrendas** junta dos frentes y arma sola el resumen del mes
+(total, diezmos, ofrendas y misiones, gráfico de 12 meses, crecimiento y tabla mes por mes).
 
-- **Cargar con una foto** (necesita la API key de Claude, igual que las facturas):
-  sacale una foto a la planilla de conteo, al comprobante de transferencia o a la
-  anotación. Aparece la lista de movimientos leídos para revisar, corregir o
-  quitar antes de guardar. Nada se guarda solo.
-- **Agregar a mano**: fecha, monto, tipo (diezmo, ofrenda u otro), medio
-  (efectivo, transferencia u otro) y un detalle opcional.
-- **Totales, no personas**: el panel guarda montos por fecha y tipo. Si la planilla
-  lista aportes de varias personas, se suman en un solo movimiento y los nombres
-  no se guardan.
-- **Duplicados**: si lo leído coincide en fecha, tipo y monto con algo ya cargado,
-  se marca como "Posible duplicado" para que lo quites si es lo mismo.
-- La tabla `ingresos` se crea sola la primera vez que se abre la pestaña.
+**Lo físico, por reunión.** Cada domingo (o cualquier día) es una línea con su total.
+Al abrirla se ve el detalle: diezmos con cada persona, la ofrenda como total y la
+ofrenda de misiones con cada persona.
+
+- **Cargar un domingo con fotos**: elegí hasta 4 fotos juntas (la hoja del cuaderno
+  y la planilla con el detalle). Aparece todo para revisar antes de guardar.
+- **Total del cuaderno**: si está, el panel lo compara con la suma de lo cargado y
+  avisa si coincide o cuánto falta o sobra.
+- Los domingos pasados sin cargar aparecen como "Falta cargar".
+
+**Lo digital, por mes.** Mercado Pago es una sola línea por mes; al abrirla está cada
+transferencia con persona y fecha.
+
+- **Subir resumen de Mercado Pago**: el PDF del resumen de cuenta (hasta 4 MB) o
+  fotos. Solo se toma la plata que entró; pagos, comisiones y retiros se ignoran.
+- Se puede subir el resumen del mismo mes varias veces: lo que ya estaba cargado
+  se saltea.
+- Lo que no dice si es diezmo, ofrenda o misiones queda en **Sin clasificar**: se
+  toca y se elige.
+
+A tener en cuenta:
+
+- Todo se puede cargar o corregir a mano, y borrar un día o un mes de Mercado Pago
+  para volver a cargarlo.
+- Los nombres de las personas se guardan en la base del sitio y solo los ven los
+  administradores. Las fotos y el PDF se envían a Anthropic para leerlos y no se
+  guardan en el servidor.
+- Las tablas `ingresos` e `ingresos_dias` se crean solas.
+
+## Monto de cada servicio y gasto del mes
+
+Cada servicio puede llevar el **monto del mes** (se carga a mano, con la foto de la
+factura o por email). Con al menos un monto cargado aparece **Gasto del mes**: el
+total, un gráfico con cómo está compuesto, cuánto ya se pagó y la comparación con el
+mes anterior.
+
+## Facturas por email (opcional)
+
+Las empresas no ofrecen una conexión directa, pero casi todas mandan la factura
+por email. El panel puede leer una casilla y cargar solo el monto y el vencimiento.
+
+1. **Creá una casilla** en cPanel → *Email Accounts*, por ejemplo
+   `facturas@tudominio.com`.
+2. **Poné esa dirección** como email de facturación en cada empresa (o reenviá las
+   facturas ahí con una regla de tu correo).
+3. **Activá la extensión `imap`** en cPanel → *Select PHP Version* → *Extensions*.
+4. En `config.php` agregá (ver `config.ejemplo.php`):
+
+   ```php
+   'facturas_correo' => [
+       'host'    => 'mail.tudominio.com',
+       'usuario' => 'facturas@tudominio.com',
+       'clave'   => 'LA_CONTRASEÑA_DE_LA_CASILLA',
+   ],
+   ```
+
+5. **Programá la revisión** en cPanel → *Cron Jobs*, una vez por hora:
+
+   ```
+   php /home/TU_USUARIO/public_html/admin/cron.php
+   ```
+
+   Si el hosting no tiene Cron Jobs, igual funciona: en el panel aparece el botón
+   **Revisar la casilla de facturas**.
+
+Cómo se comporta:
+
+- Si la factura trae el **mismo número de referencia** que un servicio ya cargado,
+  actualiza sola el vencimiento y el monto de ese mes.
+- Si no la reconoce, queda en **Llegaron por email** para revisarla y agregarla, o
+  descartarla. Nunca crea un servicio sola ni marca nada como pagado: a una casilla
+  le puede llegar cualquier cosa, incluso facturas falsas.
+- Publicidad y avisos sin factura se ignoran.
+- Para que las facturas se asocien solas, cada servicio tiene que tener cargado su
+  número de referencia.
 
 ## Seguridad
 

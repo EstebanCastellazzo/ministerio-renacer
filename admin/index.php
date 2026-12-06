@@ -15,6 +15,8 @@ header('Referrer-Policy: same-origin');
 $configurado = fin_config() !== null;
 $admin       = $configurado ? fin_admin() : null;
 $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function_exists('curl_init');
+$c           = $configurado ? (fin_config()['facturas_correo'] ?? null) : null;
+$leeCorreo   = $leeFacturas && is_array($c) && !empty($c['host']) && !empty($c['usuario']) && !empty($c['clave']);
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -36,7 +38,7 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../css/admin.css?v=4" />
+  <link rel="stylesheet" href="../css/admin.css?v=5" />
 </head>
 <body>
 <?php if (!$configurado): ?>
@@ -127,7 +129,16 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
         </button>
         <input type="file" id="archivo-factura" accept="image/*,application/pdf" hidden />
 <?php endif; ?>
+<?php if ($leeCorreo): ?>
+        <button class="btn btn-fantasma" type="button" id="revisar-correo">Revisar la casilla de facturas</button>
+<?php endif; ?>
       </div>
+
+      <section class="tarjeta recibidas" id="recibidas" hidden>
+        <p class="eyebrow">Llegaron por email</p>
+        <p class="muted chico">No pude asociarlas solas a un servicio. Revisalas y agregalas, o descartalas.</p>
+        <div class="lista" id="recibidas-lista"></div>
+      </section>
 
       <div id="lista" class="lista" aria-live="polite"></div>
     </main>
@@ -137,6 +148,15 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
         <p class="eyebrow">Recordatorio</p>
         <p class="recordatorio-titulo" id="recordatorio-titulo"></p>
         <p id="recordatorio-texto"></p>
+      </section>
+
+      <section class="tarjeta" id="gasto" hidden>
+        <p class="eyebrow" id="gasto-titulo">Gasto del mes</p>
+        <div class="torta">
+          <div class="dona" id="gasto-dona"></div>
+          <ul class="ley" id="gasto-ley"></ul>
+        </div>
+        <p class="muted chico" id="gasto-nota"></p>
       </section>
 
       <section class="tarjeta">
@@ -164,7 +184,7 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   </div>
 
   <div class="pagina" id="vista-ingresos" hidden>
-    <main class="principal">
+    <main class="principal" id="i-v-mes">
       <div class="mes">
         <button class="btn-icono" type="button" id="i-mes-ant" aria-label="Mes anterior"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
         <span class="mes-nombre" id="i-mes-nombre" aria-live="polite">&nbsp;</span>
@@ -175,6 +195,7 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
       <div>
         <p class="eyebrow">Diezmos y ofrendas del mes</p>
         <h1 id="i-total">Cargando…</h1>
+        <p class="muted" id="i-canales"></p>
         <p class="muted" id="i-comparacion"></p>
       </div>
 
@@ -182,33 +203,55 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
 
       <div class="acciones">
 <?php if ($leeFacturas): ?>
-        <button class="btn btn-primario" type="button" id="i-foto">
+        <button class="btn btn-primario" type="button" id="i-foto-dia">
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-          <span id="i-foto-texto">Cargar con una foto</span>
+          <span>Cargar un domingo con fotos</span>
         </button>
-        <input type="file" id="i-archivo" accept="image/*,application/pdf" hidden />
-        <button class="btn btn-fantasma" type="button" id="i-agregar">+ Agregar a mano</button>
-<?php else: ?>
-        <button class="btn btn-primario" type="button" id="i-agregar">+ Agregar movimiento</button>
+        <button class="btn btn-fantasma" type="button" id="i-foto-mp"><span>Subir resumen de Mercado Pago</span></button>
+        <input type="file" id="i-archivo" accept="image/*,application/pdf" multiple hidden />
 <?php endif; ?>
+        <button class="btn btn-fantasma" type="button" id="i-agregar">+ Cargar un día a mano</button>
       </div>
+      <p class="nota" id="i-leyendo" role="status" hidden></p>
+
+      <h2 class="grupo-titulo g2">Reuniones</h2>
+      <div class="lista" id="i-dias"></div>
+
+      <h2 class="grupo-titulo g2">Digital</h2>
+      <div class="lista" id="i-mp"></div>
 
       <section class="tarjeta" aria-labelledby="i-graf-titulo">
         <h2 id="i-graf-titulo">Últimos 12 meses</h2>
         <div class="leyenda">
           <span><i class="c-diezmo"></i> Diezmos</span>
           <span><i class="c-ofrenda"></i> Ofrendas</span>
-          <span><i class="c-otro"></i> Otros</span>
+          <span><i class="c-mision"></i> Misiones</span>
+          <span><i class="c-otro"></i> Sin clasificar</span>
         </div>
         <div class="grafico" id="i-grafico"></div>
         <p class="lectura" id="i-lectura" aria-live="polite"></p>
       </section>
-
-      <h2 class="grupo-titulo g2" id="i-lista-titulo"></h2>
-      <div class="lista" id="i-lista"></div>
     </main>
 
-    <aside class="lateral">
+    <main class="principal" id="i-v-detalle" hidden>
+      <div><button class="btn btn-fantasma btn-chico" type="button" id="i-volver">‹ Volver al mes</button></div>
+      <div>
+        <p class="eyebrow" id="i-d-eyebrow"></p>
+        <h1 id="i-d-total"></h1>
+        <p class="muted" id="i-d-sub"></p>
+      </div>
+      <p class="control" id="i-d-control" hidden></p>
+      <div class="lista" id="i-d-bloques"></div>
+      <div class="acciones">
+<?php if ($leeFacturas): ?>
+        <button class="btn btn-fantasma" type="button" id="i-d-foto"></button>
+<?php endif; ?>
+        <button class="btn btn-fantasma" type="button" id="i-d-agregar">+ Agregar a mano</button>
+        <button class="btn btn-peligro" type="button" id="i-d-borrar"></button>
+      </div>
+    </main>
+
+    <aside class="lateral" id="i-lateral">
       <section class="tarjeta">
         <h2>Crecimiento</h2>
         <dl class="crecimiento" id="i-crecimiento"></dl>
@@ -225,10 +268,15 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
 
   <dialog id="i-dlg" aria-labelledby="i-dlg-titulo">
     <form id="i-form" novalidate>
-      <h2 id="i-dlg-titulo">Agregar movimiento</h2>
+      <h2 id="i-dlg-titulo">Cargar un día</h2>
       <p class="nota" id="i-nota" hidden></p>
+      <div class="fila-campos" id="i-cab-dia">
+        <label class="campo" for="i-fecha"><span>Fecha de la reunión</span><input type="date" id="i-fecha" /></label>
+        <label class="campo" for="i-cuaderno"><span>Total del cuaderno ($) <em>(opcional)</em></span><input type="text" id="i-cuaderno" inputmode="decimal" autocomplete="off" placeholder="0" /></label>
+      </div>
       <div id="i-filas" class="filas"></div>
-      <button class="btn btn-fantasma" type="button" id="i-otra">+ Agregar otro</button>
+      <button class="btn btn-fantasma" type="button" id="i-otra">+ Agregar otro renglón</button>
+      <p class="control" id="i-suma" hidden></p>
       <p class="error" id="i-error" role="alert" hidden></p>
       <div class="dlg-acciones">
         <button class="btn btn-peligro" type="button" id="i-borrar" hidden>Eliminar</button>
@@ -261,6 +309,10 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
         <input id="f-vencimiento" name="vencimiento" type="date" required />
         <small class="muted">Los meses siguientes se cargan solos con el mismo día.</small>
       </label>
+      <label class="campo" for="f-monto">
+        <span id="f-monto-label">Monto de este mes ($) <em>(opcional)</em></span>
+        <input id="f-monto" name="monto" type="text" inputmode="decimal" autocomplete="off" placeholder="0" />
+      </label>
 
       <p class="error" id="form-error" role="alert" hidden></p>
 
@@ -276,9 +328,9 @@ $leeFacturas = $configurado && !empty(fin_config()['anthropic_key']) && function
   <div class="toast" id="toast" role="status" hidden></div>
 
 <?php endif; ?>
-  <script src="../js/admin.js?v=4"></script>
+  <script src="../js/admin.js?v=5"></script>
 <?php if ($admin): ?>
-  <script src="../js/admin-ingresos.js?v=1"></script>
+  <script src="../js/admin-ingresos.js?v=2"></script>
 <?php endif; ?>
 </body>
 </html>

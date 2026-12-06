@@ -1,6 +1,7 @@
 /* =========================================
    Panel de administración — Diezmos y ofrendas
-   Resumen por mes, gráfico de 12 meses, crecimiento y carga con foto.
+   Una línea por cada reunión (lo físico, con detalle por persona) y una línea por mes
+   para Mercado Pago. Resumen, gráfico de 12 meses y carga con fotos o PDF.
    Usa las utilidades que comparte js/admin.js (window.RenacerAdmin).
    ========================================= */
 (function () {
@@ -8,53 +9,41 @@
 
   var R = window.RenacerAdmin;
   if (!R || !document.getElementById('vista-ingresos')) { return; }
-  var $ = R.$, api = R.api, esc = R.esc, toast = R.toast;
+  var $ = R.$, api = R.api, esc = R.esc, toast = R.toast, pesos = R.pesos, pesosExactos = R.pesosExactos;
 
   var TIPOS = [
     { id: 'diezmo', uno: 'Diezmo', varios: 'Diezmos' },
     { id: 'ofrenda', uno: 'Ofrenda', varios: 'Ofrendas' },
-    { id: 'otro', uno: 'Otro', varios: 'Otros' }
+    { id: 'mision', uno: 'Ofrenda misiones', varios: 'Misiones' },
+    { id: 'otro', uno: 'Sin clasificar', varios: 'Sin clasificar' }
   ];
-  var MEDIOS = [
-    { id: 'efectivo', nombre: 'Efectivo' },
-    { id: 'transferencia', nombre: 'Transferencia' },
-    { id: 'otro', nombre: 'Otro' }
-  ];
-  var MAX_FILAS = 60;
+  var DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  var MAX_FILAS = 250;
+  var MAX_ARCHIVOS = 4;
 
-  var estado = { periodo: null, hoy: null, movimientos: [], serie: [], acumulado: 0, anterior: 0, cargado: false };
+  var estado = { periodo: null, hoy: null, movimientos: [], cuadernos: {}, serie: [], acumulado: 0, anterior: 0, cargado: false };
+  var vista = { tipo: 'mes', fecha: null };   // 'mes' | 'dia' (con fecha) | 'mp'
 
-  /* ---------- Plata y fechas ---------- */
   var fmtEntero = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
-  var fmtExacto = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   var fmtCorto = new Intl.NumberFormat('es-AR', { notation: 'compact', maximumFractionDigits: 1 });
 
-  function pesos(n) { return '$ ' + fmtEntero.format(Math.round(n)); }
-  function pesosExactos(n) { return '$ ' + (Math.round(n * 100) % 100 === 0 ? fmtEntero.format(n) : fmtExacto.format(n)); }
-  function paraCampo(n) { return Math.round(n * 100) % 100 === 0 ? fmtEntero.format(n) : fmtExacto.format(n); }
-
-  /* "1.234,50", "$ 1.234", "1234.5" o "1234,5" → número. Devuelve null si no se entiende. */
-  function leerMonto(texto) {
-    var t = String(texto || '').replace(/[$\s]/g, '');
-    if (!t) { return null; }
-    if (t.indexOf(',') !== -1) { t = t.replace(/\./g, '').replace(',', '.'); }
-    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) { t = t.replace(/\./g, ''); }
-    if (!/^\d+(\.\d{1,2})?$/.test(t)) { return null; }
-    var n = parseFloat(t);
-    return n > 0 ? n : null;
-  }
-
-  function fechaCorta(fecha) {
-    var p = fecha.split('-');
-    return (+p[2]) + ' ' + R.MES_CORTO[+p[1] - 1];
-  }
-  function mesCorto(periodo) {
-    var p = periodo.split('-');
-    return R.MES_CORTO[+p[1] - 1] + ' ' + p[0].slice(2);
-  }
+  function utc(fecha) { var p = fecha.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); }
+  function fechaCorta(fecha) { var p = fecha.split('-'); return (+p[2]) + ' ' + R.MES_CORTO[+p[1] - 1]; }
+  function fechaLarga(fecha) { var p = fecha.split('-'); return DIAS[utc(fecha).getUTCDay()] + ' ' + (+p[2]) + ' de ' + R.MESES[+p[1] - 1]; }
+  function mesCorto(periodo) { var p = periodo.split('-'); return R.MES_CORTO[+p[1] - 1] + ' ' + p[0].slice(2); }
   function mayuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
-  function nombreTipo(id) { return TIPOS.filter(function (t) { return t.id === id; })[0].uno; }
-  function nombreMedio(id) { return MEDIOS.filter(function (m) { return m.id === id; })[0].nombre; }
+  function tipo(id) { return TIPOS.filter(function (t) { return t.id === id; })[0] || TIPOS[3]; }
+  function sumar(lista) { return lista.reduce(function (a, m) { return a + m.monto; }, 0); }
+  function porTipo(lista) {
+    var s = { diezmo: 0, ofrenda: 0, mision: 0, otro: 0 };
+    lista.forEach(function (m) { s[m.tipo] += m.monto; });
+    return s;
+  }
+  function desglose(s) {
+    return TIPOS.filter(function (t) { return s[t.id]; }).map(function (t) { return t.varios + ' ' + pesos(s[t.id]); }).join(' · ');
+  }
+  function fisicos() { return estado.movimientos.filter(function (m) { return m.canal === 'fisico'; }); }
+  function digitales() { return estado.movimientos.filter(function (m) { return m.canal === 'mp'; }); }
 
   /* ---------- Traer y pintar ---------- */
   function cargar(periodo) {
@@ -62,10 +51,12 @@
       estado.periodo = d.periodo;
       estado.hoy = d.hoy;
       estado.movimientos = d.movimientos;
+      estado.cuadernos = d.cuadernos || {};
       estado.serie = d.serie;
       estado.acumulado = d.acumulado;
       estado.anterior = d.acumulado_anio_anterior;
       estado.cargado = true;
+      if (vista.tipo === 'dia' && vista.fecha.slice(0, 7) !== estado.periodo) { vista = { tipo: 'mes', fecha: null }; }
       pintar();
     }).catch(function (err) {
       $('i-total').textContent = 'No pudimos cargar los datos';
@@ -73,23 +64,18 @@
     });
   }
 
-  /* Texto de variación: nunca depende solo del color (lleva signo y palabra). */
-  function variacion(actual, previo) {
-    if (!previo) { return null; }
-    var pct = (actual - previo) / previo * 100;
-    var redondo = Math.abs(pct) >= 10 ? Math.round(pct) : Math.round(pct * 10) / 10;
-    var texto = String(Math.abs(redondo)).replace('.', ',') + ' %';
-    if (redondo === 0) { return { clase: 'igual', texto: 'Igual', frase: 'igual que' }; }
-    return redondo > 0
-      ? { clase: 'sube', texto: '▲ ' + texto, frase: texto + ' más que' }
-      : { clase: 'baja', texto: '▼ ' + texto, frase: texto + ' menos que' };
+  function pintar() {
+    var enDetalle = vista.tipo !== 'mes';
+    $('i-v-mes').hidden = enDetalle;
+    $('i-v-detalle').hidden = !enDetalle;
+    $('i-lateral').hidden = enDetalle;
+    if (enDetalle) { pintarDetalle(); } else { pintarMes(); }
   }
 
-  function pintar() {
+  function pintarMes() {
     var serie = estado.serie;
     var mes = serie[serie.length - 1];
     var previo = serie[serie.length - 2];
-    var anioPasado = serie[0];
     var esEsteMes = estado.periodo === estado.hoy.slice(0, 7);
 
     $('i-mes-nombre').textContent = R.nombreMes(estado.periodo);
@@ -97,24 +83,150 @@
     if (!$('vista-ingresos').hidden) { document.title = 'Diezmos y ofrendas · ' + R.nombreMes(estado.periodo); }
 
     $('i-total').textContent = pesos(mes.total);
-    var v = variacion(mes.total, previo.total);
+    $('i-canales').textContent = mes.total ? 'Físico ' + pesos(sumar(fisicos())) + ' · Mercado Pago ' + pesos(sumar(digitales())) : '';
+    var v = R.variacion(mes.total, previo.total);
     var comparacion;
-    if (!mes.total && !previo.total) { comparacion = 'Todavía no hay movimientos cargados en ' + R.soloMes(estado.periodo) + '.'; }
+    if (!mes.total && !previo.total) { comparacion = 'Todavía no hay nada cargado en ' + R.soloMes(estado.periodo) + '.'; }
     else if (!v) { comparacion = 'No hay datos de ' + R.soloMes(previo.periodo) + ' para comparar.'; }
     else { comparacion = mayuscula(v.frase) + ' ' + R.soloMes(previo.periodo) + ' (' + pesos(previo.total) + ').' + (esEsteMes ? ' El mes todavía no terminó.' : ''); }
     $('i-comparacion').textContent = comparacion;
 
-    $('i-resumen').innerHTML = TIPOS.map(function (t) {
+    $('i-resumen').innerHTML = TIPOS.slice(0, 3).map(function (t) {
       return '<div><strong>' + pesos(mes[t.id]) + '</strong><span><i class="punto c-' + t.id + '"></i>' + t.varios + '</span></div>';
     }).join('');
 
+    pintarDias();
+    pintarLineaMp();
     pintarGrafico(serie.slice(1));
-    pintarLista();
-    pintarCrecimiento(mes, previo, anioPasado, serie.slice(1));
+    pintarCrecimiento(mes, previo, serie[0], serie.slice(1));
     pintarTabla(serie.slice(1));
   }
 
-  /* Barras apiladas de 12 meses. Cada columna es un botón: al pasar o tocar muestra los montos. */
+  /* Una línea por día con movimientos, más los domingos pasados del mes que faltan cargar. */
+  function pintarDias() {
+    var porDia = {};
+    fisicos().forEach(function (m) { (porDia[m.fecha] || (porDia[m.fecha] = [])).push(m); });
+    Object.keys(estado.cuadernos).forEach(function (f) { porDia[f] = porDia[f] || []; });
+
+    var p = estado.periodo.split('-');
+    var diasDelMes = new Date(Date.UTC(+p[0], +p[1], 0)).getUTCDate();
+    for (var d = 1; d <= diasDelMes; d++) {
+      var f = estado.periodo + '-' + String(d).padStart(2, '0');
+      if (f <= estado.hoy && utc(f).getUTCDay() === 0 && !porDia[f]) { porDia[f] = null; }
+    }
+    var fechas = Object.keys(porDia).sort().reverse();
+    if (!fechas.length) {
+      $('i-dias').innerHTML = '<div class="vacio"><strong>Sin reuniones cargadas</strong><span>Sacales una foto al cuaderno y a la planilla de diezmos, o cargá el día a mano.</span></div>';
+      return;
+    }
+    $('i-dias').innerHTML = fechas.map(function (f) {
+      var lista = porDia[f];
+      if (lista === null) {
+        return '<button type="button" class="linea falta" data-falta="' + f + '"><b>' + esc(mayuscula(fechaLarga(f))) + '</b>' +
+          '<span class="pill g1">Falta cargar</span><span class="flecha" aria-hidden="true">›</span></button>';
+      }
+      var total = sumar(lista);
+      var cuaderno = estado.cuadernos[f];
+      var difiere = cuaderno && Math.abs(cuaderno - total) >= 0.01;
+      return '<button type="button" class="linea" data-dia="' + f + '"><b>' + esc(mayuscula(fechaLarga(f))) + '</b>' +
+        '<span class="monto">' + pesos(total) + '</span><span class="flecha" aria-hidden="true">›</span>' +
+        '<small>' + esc(desglose(porTipo(lista)) || 'Sin movimientos') + '</small>' +
+        (difiere ? '<small><span class="pill g1">No coincide con el cuaderno</span></small>' : '') + '</button>';
+    }).join('');
+  }
+
+  function pintarLineaMp() {
+    var lista = digitales();
+    if (!lista.length) {
+      $('i-mp').innerHTML = '<div class="vacio"><strong>Mercado Pago sin cargar</strong><span>Subí el resumen de cuenta de ' + esc(R.soloMes(estado.periodo)) + ' (PDF o fotos). Podés subirlo varias veces: lo que ya estaba no se repite.</span></div>';
+      return;
+    }
+    var s = porTipo(lista);
+    $('i-mp').innerHTML = '<button type="button" class="linea mp" data-mp><b>Mercado Pago · ' + esc(R.soloMes(estado.periodo)) + '</b>' +
+      '<span class="monto">' + pesos(sumar(lista)) + '</span><span class="flecha" aria-hidden="true">›</span>' +
+      '<small>' + (lista.length === 1 ? '1 transferencia' : lista.length + ' transferencias') + ' · se suma al mes, no al domingo</small>' +
+      (s.otro ? '<small><span class="pill g1">' + pesos(s.otro) + ' sin clasificar</span></small>' : '') + '</button>';
+  }
+
+  /* ---------- Detalle: un día o Mercado Pago del mes ---------- */
+  function pintarDetalle() {
+    var esDia = vista.tipo === 'dia';
+    var lista = esDia ? fisicos().filter(function (m) { return m.fecha === vista.fecha; }) : digitales();
+    var total = sumar(lista);
+    var s = porTipo(lista);
+
+    $('i-volver').textContent = '‹ ' + mayuscula(R.nombreMes(estado.periodo));
+    $('i-d-eyebrow').textContent = esDia ? mayuscula(fechaLarga(vista.fecha)) : 'Mercado Pago · ' + R.nombreMes(estado.periodo);
+    $('i-d-total').textContent = pesos(total);
+    $('i-d-sub').textContent = esDia ? 'Lo que entró en efectivo ese día.'
+      : (lista.length ? 'Cargado hasta el ' + fechaCorta(lista[lista.length - 1].fecha) + '. Tocá una transferencia para clasificarla o corregirla.' : '');
+    document.title = (esDia ? mayuscula(fechaCorta(vista.fecha)) : 'Mercado Pago') + ' · Diezmos y ofrendas';
+
+    var control = $('i-d-control');
+    var cuaderno = esDia ? estado.cuadernos[vista.fecha] : null;
+    control.hidden = !cuaderno;
+    if (cuaderno) {
+      var diferencia = total - cuaderno;
+      var coincide = Math.abs(diferencia) < 0.01;
+      control.className = 'control' + (coincide ? '' : ' mal');
+      control.textContent = coincide
+        ? '✓ Coincide con el total anotado en el cuaderno (' + pesosExactos(cuaderno) + ').'
+        : 'No coincide con el cuaderno: ahí dice ' + pesosExactos(cuaderno) + ' y lo cargado suma ' + pesosExactos(total) +
+          ' (' + (diferencia > 0 ? 'sobran ' : 'faltan ') + pesosExactos(Math.abs(diferencia)) + ').';
+    }
+
+    var orden = esDia ? TIPOS : [TIPOS[3], TIPOS[0], TIPOS[1], TIPOS[2]];
+    var bloques = orden.filter(function (t) { return s[t.id]; }).map(function (t) {
+      var filas = lista.filter(function (m) { return m.tipo === t.id; });
+      return '<section class="bloque">' +
+        '<h3><i class="punto c-' + t.id + '"></i>' + (t.id === 'mision' ? 'Ofrenda misiones' : t.varios) + ' <b>' + pesos(s[t.id]) + '</b></h3>' +
+        (t.id === 'otro' && !esDia ? '<p class="muted chico">Tocá cada una y elegí si es diezmo, ofrenda o misiones.</p>' : '') +
+        '<ul class="gente">' + filas.map(function (m) {
+          var nombre = m.persona || (t.id === 'ofrenda' ? 'Total, sin detalle por persona' : 'Sin nombre');
+          return '<li><button type="button" data-editar="' + m.id + '"><span>' + esc(nombre) +
+            (esDia ? '' : '<small>' + esc(fechaCorta(m.fecha)) + '</small>') + '</span><b>' + pesosExactos(m.monto) + '</b></button></li>';
+        }).join('') + '</ul></section>';
+    }).join('');
+    $('i-d-bloques').innerHTML = bloques || '<div class="vacio"><strong>Sin movimientos</strong><span>Agregalos con una foto o a mano.</span></div>';
+
+    if ($('i-d-foto')) { $('i-d-foto').textContent = esDia ? 'Agregar otra foto de este día' : 'Subir un resumen más nuevo'; }
+    borrarGrupo.confirma = false;
+    $('i-d-borrar').textContent = esDia ? 'Borrar este día' : 'Borrar Mercado Pago de ' + R.soloMes(estado.periodo);
+    $('i-d-borrar').hidden = !lista.length && !cuaderno;
+  }
+
+  function irA(tipoVista, fecha) {
+    vista = { tipo: tipoVista, fecha: fecha || null };
+    pintar();
+    window.scrollTo(0, 0);
+  }
+  $('i-volver').addEventListener('click', function () { irA('mes'); });
+  $('i-dias').addEventListener('click', function (e) {
+    var linea = e.target.closest('.linea');
+    if (!linea) { return; }
+    if (linea.dataset.dia) { irA('dia', linea.dataset.dia); }
+    else if (linea.dataset.falta) { abrirDia(linea.dataset.falta, null, [filaVacia()]); }
+  });
+  $('i-mp').addEventListener('click', function (e) { if (e.target.closest('[data-mp]')) { irA('mp'); } });
+
+  var borrarGrupo = { confirma: false };
+  $('i-d-borrar').addEventListener('click', function () {
+    var boton = this;
+    if (!borrarGrupo.confirma) {
+      borrarGrupo.confirma = true;
+      boton.textContent = '¿Seguro? Tocá de nuevo para borrar todo';
+      return;
+    }
+    boton.disabled = true;
+    var cuerpo = vista.tipo === 'dia' ? { canal: 'fisico', fecha: vista.fecha } : { canal: 'mp', periodo: estado.periodo };
+    api('borrar_grupo_ingresos', cuerpo).then(function () {
+      toast(vista.tipo === 'dia' ? 'Día borrado.' : 'Mercado Pago del mes borrado.');
+      vista = { tipo: 'mes', fecha: null };
+      return cargar(estado.periodo);
+    }).catch(function (err) { toast(err.message); }).then(function () { boton.disabled = false; });
+  });
+
+  /* ---------- Gráfico: barras apiladas de 12 meses ---------- */
   function pintarGrafico(meses) {
     var maximo = Math.max.apply(null, meses.map(function (m) { return m.total; }));
     var caja = $('i-grafico');
@@ -136,27 +248,21 @@
       }).join('') + '</div>';
     mostrarLectura(meses.length - 1);
   }
-
   function lectura(m) {
     if (!m.total) { return mayuscula(R.nombreMes(m.periodo)) + ': sin movimientos'; }
-    return mayuscula(R.nombreMes(m.periodo)) + ': ' + pesos(m.total) + ' — ' + TIPOS.filter(function (t) { return m[t.id]; }).map(function (t) {
-      return t.varios.toLowerCase() + ' ' + pesos(m[t.id]);
-    }).join(', ');
+    return mayuscula(R.nombreMes(m.periodo)) + ': ' + pesos(m.total) + ' — ' + desglose(m).toLowerCase();
   }
-
   function mostrarLectura(i) {
-    var meses = estado.serie.slice(1);
-    var m = meses[i];
+    var m = estado.serie.slice(1)[i];
     if (!m) { return; }
     Array.prototype.forEach.call(document.querySelectorAll('#i-grafico .col'), function (c) {
       c.classList.toggle('mirando', +c.dataset.i === i);
     });
     $('i-lectura').innerHTML = '<strong>' + esc(mayuscula(R.nombreMes(m.periodo))) + ': ' + (m.total ? pesos(m.total) : 'sin movimientos') + '</strong>' +
-      (m.total ? '<span>' + TIPOS.filter(function (t) { return m[t.id]; }).map(function (t) {
-        return '<i class="punto c-' + t.id + '"></i>' + t.varios + ' ' + pesos(m[t.id]);
-      }).join('</span><span>') + '</span>' : '');
+      TIPOS.filter(function (t) { return m[t.id]; }).map(function (t) {
+        return '<span><i class="punto c-' + t.id + '"></i>' + t.varios + ' ' + pesos(m[t.id]) + '</span>';
+      }).join('');
   }
-
   ['mouseover', 'focusin', 'click'].forEach(function (evento) {
     $('i-grafico').addEventListener(evento, function (e) {
       var col = e.target.closest ? e.target.closest('.col') : null;
@@ -165,53 +271,30 @@
   });
   $('i-grafico').addEventListener('mouseleave', function () { mostrarLectura(11); });
 
-  function pintarLista() {
-    var lista = estado.movimientos;
-    $('i-lista-titulo').textContent = lista.length ? 'Movimientos de ' + R.soloMes(estado.periodo) + ' (' + lista.length + ')' : '';
-    if (!lista.length) {
-      $('i-lista').innerHTML = '<div class="vacio"><strong>Sin movimientos en ' + esc(R.soloMes(estado.periodo)) + '</strong>' +
-        '<span>Sacale una foto a la planilla de conteo o al comprobante, o cargalo a mano.</span></div>';
-      return;
-    }
-    $('i-lista').innerHTML = lista.map(function (m) {
-      return '<article class="mov">' +
-        '<span class="mov-fecha">' + esc(fechaCorta(m.fecha)) + '</span>' +
-        '<div class="mov-cuerpo">' +
-          '<strong><i class="punto c-' + m.tipo + '"></i>' + nombreTipo(m.tipo) + '</strong>' +
-          '<span>' + nombreMedio(m.medio) + (m.detalle ? ' · ' + esc(m.detalle) : '') + '</span>' +
-        '</div>' +
-        '<span class="mov-monto">' + pesosExactos(m.monto) + '</span>' +
-        '<button class="btn-icono" type="button" data-editar="' + m.id + '" aria-label="Editar ' + esc(nombreTipo(m.tipo).toLowerCase() + ' del ' + fechaCorta(m.fecha)) + '">' +
-          '<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>' +
-        '</button>' +
-        '</article>';
-    }).join('');
-  }
-
   function pintarCrecimiento(mes, previo, anioPasado, meses) {
     var conDatos = meses.filter(function (m) { return m.total > 0; });
-    var promedio = conDatos.length ? conDatos.reduce(function (a, m) { return a + m.total; }, 0) / conDatos.length : 0;
+    var promedio = conDatos.length ? sumar(conDatos.map(function (m) { return { monto: m.total }; })) / conDatos.length : 0;
     var anio = estado.periodo.slice(0, 4);
-
     function fila(titulo, v, detalle) {
       return '<div><dt>' + esc(titulo) + '</dt>' +
         '<dd class="' + (v ? v.clase : 'igual') + '">' + (v ? esc(v.texto) : 'Sin datos') + '</dd>' +
         '<dd class="chico muted">' + esc(detalle) + '</dd></div>';
     }
     $('i-crecimiento').innerHTML =
-      fila('Contra ' + R.soloMes(previo.periodo), variacion(mes.total, previo.total), previo.total ? 'Fueron ' + pesos(previo.total) : 'No hay movimientos cargados') +
-      fila('Contra ' + R.nombreMes(anioPasado.periodo), variacion(mes.total, anioPasado.total), anioPasado.total ? 'Fueron ' + pesos(anioPasado.total) : 'No hay movimientos cargados') +
-      fila('Acumulado ' + anio, variacion(estado.acumulado, estado.anterior),
+      fila('Contra ' + R.soloMes(previo.periodo), R.variacion(mes.total, previo.total), previo.total ? 'Fueron ' + pesos(previo.total) : 'No hay movimientos cargados') +
+      fila('Contra ' + R.nombreMes(anioPasado.periodo), R.variacion(mes.total, anioPasado.total), anioPasado.total ? 'Fueron ' + pesos(anioPasado.total) : 'No hay movimientos cargados') +
+      fila('Acumulado ' + anio, R.variacion(estado.acumulado, estado.anterior),
         pesos(estado.acumulado) + (estado.anterior ? ' · ' + (+anio - 1) + ' a esta altura: ' + pesos(estado.anterior) : '')) +
       '<div><dt>Promedio por mes</dt><dd>' + (promedio ? pesos(promedio) : 'Sin datos') + '</dd>' +
         '<dd class="chico muted">' + (conDatos.length ? 'Sobre ' + conDatos.length + (conDatos.length === 1 ? ' mes' : ' meses') + ' con movimientos' : 'Últimos 12 meses') + '</dd></div>';
   }
 
   function pintarTabla(meses) {
-    $('i-tabla').innerHTML = '<thead><tr><th scope="col">Mes</th><th scope="col">Diezmos</th><th scope="col">Ofrendas</th><th scope="col">Otros</th><th scope="col">Total</th></tr></thead><tbody>' +
+    var n = function (v) { return fmtEntero.format(Math.round(v)); };
+    $('i-tabla').innerHTML = '<thead><tr><th scope="col">Mes</th><th scope="col">Diezmos</th><th scope="col">Ofrendas</th><th scope="col">Misiones</th><th scope="col">Total</th></tr></thead><tbody>' +
       meses.slice().reverse().map(function (m) {
-        return '<tr><th scope="row">' + esc(mesCorto(m.periodo)) + '</th><td>' + fmtEntero.format(Math.round(m.diezmo)) + '</td><td>' + fmtEntero.format(Math.round(m.ofrenda)) +
-          '</td><td>' + fmtEntero.format(Math.round(m.otro)) + '</td><td><strong>' + fmtEntero.format(Math.round(m.total)) + '</strong></td></tr>';
+        return '<tr><th scope="row">' + esc(mesCorto(m.periodo)) + '</th><td>' + n(m.diezmo) + '</td><td>' + n(m.ofrenda) +
+          '</td><td>' + n(m.mision) + '</td><td><strong>' + n(m.total) + '</strong></td></tr>';
       }).join('') + '</tbody>';
   }
 
@@ -220,63 +303,84 @@
   $('i-mes-sig').addEventListener('click', function () { cargar(R.moverMes(estado.periodo, 1)); });
   $('i-mes-hoy').addEventListener('click', function () { cargar(); });
 
-  /* ---------- Formulario: agregar a mano, editar y revisar lo leído de una foto ---------- */
+  /* ---------- Formulario ----------
+     modo.tipo: 'dia' (una reunión: fecha y cuaderno arriba, renglones sin fecha),
+                'mp'  (transferencias: cada renglón con su fecha),
+                'editar' (un solo movimiento ya guardado). */
   var dlg = $('i-dlg');
-  var modo = { tipo: 'nuevo', id: null };
-
-  function opciones(lista, elegido, clave) {
-    return lista.map(function (o) {
-      return '<option value="' + o.id + '"' + (o.id === elegido ? ' selected' : '') + '>' + (o[clave]) + '</option>';
-    }).join('');
-  }
+  var modo = { tipo: 'dia', id: null, canal: 'fisico' };
+  var confirmaBorrado = false;
 
   function htmlFila(m) {
-    return '<fieldset class="fila">' +
-      '<div class="fila-cab">' +
-        '<span class="fila-n">' + (m.duplicado ? ' <span class="pill g1">Posible duplicado</span>' : '') + '</span>' +
-        '<button class="btn btn-fantasma btn-chico" type="button" data-quitar>Quitar</button>' +
-      '</div>' +
+    var opciones = TIPOS.map(function (t) {
+      return '<option value="' + t.id + '"' + (t.id === (m.tipo || 'diezmo') ? ' selected' : '') + '>' + t.uno + '</option>';
+    }).join('');
+    return '<fieldset class="fila" data-ref="' + esc(m.referencia || '') + '">' +
+      '<div class="fila-cab"><span class="fila-n">' + (m.duplicado ? ' <span class="pill g1">Posible duplicado</span>' : '') + '</span>' +
+        '<button class="btn btn-fantasma btn-chico" type="button" data-quitar>Quitar</button></div>' +
       '<div class="fila-campos">' +
-        '<label class="campo"><span>Fecha</span><input type="date" data-c="fecha" value="' + esc(m.fecha || '') + '" required /></label>' +
-        '<label class="campo"><span>Monto ($)</span><input type="text" inputmode="decimal" autocomplete="off" data-c="monto" placeholder="0" value="' + (m.monto ? esc(paraCampo(m.monto)) : '') + '" required /></label>' +
-        '<label class="campo"><span>Tipo</span><select data-c="tipo">' + opciones(TIPOS, m.tipo || 'diezmo', 'uno') + '</select></label>' +
-        '<label class="campo"><span>Medio</span><select data-c="medio">' + opciones(MEDIOS, m.medio || 'efectivo', 'nombre') + '</select></label>' +
-        '<label class="campo ancho"><span>Detalle <em>(opcional)</em></span><input type="text" data-c="detalle" maxlength="120" placeholder="Ej.: Reunión del domingo" value="' + esc(m.detalle || '') + '" /></label>' +
-      '</div>' +
-      '</fieldset>';
+        '<label class="campo c-fecha"><span>Fecha</span><input type="date" data-c="fecha" value="' + esc(m.fecha || '') + '" /></label>' +
+        '<label class="campo"><span>Tipo</span><select data-c="tipo">' + opciones + '</select></label>' +
+        '<label class="campo"><span>Monto ($)</span><input type="text" inputmode="decimal" autocomplete="off" data-c="monto" placeholder="0" value="' + (m.monto ? esc(R.paraCampo(m.monto)) : '') + '" /></label>' +
+        '<label class="campo ancho"><span>Persona <em>(vacío si es un total)</em></span><input type="text" data-c="persona" maxlength="80" autocapitalize="words" value="' + esc(m.persona || '') + '" /></label>' +
+      '</div></fieldset>';
   }
-
-  function filaVacia() {
-    var enEsteMes = estado.hoy && estado.periodo === estado.hoy.slice(0, 7);
-    return { fecha: enEsteMes ? estado.hoy : '', tipo: 'diezmo', medio: 'efectivo', monto: 0, detalle: '' };
-  }
+  function filaVacia(fecha) { return { fecha: fecha || '', tipo: 'diezmo', monto: 0, persona: '' }; }
 
   function actualizarPie() {
     var filas = dlg.querySelectorAll('.fila');
     var suma = 0;
-    Array.prototype.forEach.call(filas, function (f) { suma += leerMonto(f.querySelector('[data-c="monto"]').value) || 0; });
-    var varias = modo.tipo !== 'editar' && filas.length > 1;
-    dlg.classList.toggle('una', filas.length <= 1 && !dlg.querySelector('.fila .pill'));
-    $('i-guardar').textContent = varias ? 'Guardar ' + filas.length + ' · ' + pesos(suma) : 'Guardar';
+    Array.prototype.forEach.call(filas, function (f) { suma += R.leerMonto(f.querySelector('[data-c="monto"]').value) || 0; });
+    dlg.classList.toggle('una', modo.tipo === 'editar');
+    $('i-guardar').textContent = modo.tipo !== 'editar' && filas.length ? 'Guardar · ' + pesos(suma) : 'Guardar';
     $('i-otra').hidden = modo.tipo === 'editar' || filas.length >= MAX_FILAS;
+
+    var pie = $('i-suma');
+    var cuaderno = modo.tipo === 'dia' ? R.leerMonto($('i-cuaderno').value) : null;
+    pie.hidden = !(cuaderno && filas.length);
+    if (cuaderno && filas.length) {
+      var diferencia = suma - cuaderno;
+      var coincide = Math.abs(diferencia) < 0.01;
+      pie.className = 'control' + (coincide ? '' : ' mal');
+      pie.textContent = coincide ? '✓ La suma coincide con el cuaderno.'
+        : 'La suma da ' + pesosExactos(suma) + ' y el cuaderno dice ' + pesosExactos(cuaderno) + ': ' + (diferencia > 0 ? 'sobran ' : 'faltan ') + pesosExactos(Math.abs(diferencia)) + '.';
+    }
   }
 
-  function abrir(tipo, filas, nota, id) {
-    modo = { tipo: tipo, id: id || null };
-    $('i-dlg-titulo').textContent = tipo === 'editar' ? 'Editar movimiento' : (tipo === 'foto' ? 'Revisá lo que leí' : 'Agregar movimiento');
+  function abrir(nuevoModo, titulo, filas, nota) {
+    modo = nuevoModo;
+    confirmaBorrado = false;
+    dlg.className = 'modo-' + modo.tipo;
+    $('i-dlg-titulo').textContent = titulo;
     $('i-nota').textContent = nota || '';
     $('i-nota').hidden = !nota;
     $('i-error').hidden = true;
-    $('i-borrar').hidden = tipo !== 'editar';
+    $('i-cab-dia').hidden = modo.tipo !== 'dia';
+    $('i-borrar').hidden = modo.tipo !== 'editar';
+    $('i-borrar').textContent = 'Eliminar';
     $('i-filas').innerHTML = filas.map(htmlFila).join('');
     actualizarPie();
     if (dlg.showModal) { dlg.showModal(); } else { dlg.setAttribute('open', ''); }
     dlg.scrollTop = 0;
   }
+  function abrirDia(fecha, cuaderno, filas, nota, titulo) {
+    $('i-fecha').value = fecha || '';
+    $('i-cuaderno').value = cuaderno ? R.paraCampo(cuaderno) : '';
+    abrir({ tipo: 'dia', id: null, canal: 'fisico' }, titulo || 'Cargar un día', filas, nota);
+  }
   function cerrar() { if (dlg.close) { dlg.close(); } else { dlg.removeAttribute('open'); } }
   function error(texto) { $('i-error').textContent = texto; $('i-error').hidden = false; }
 
-  $('i-agregar').addEventListener('click', function () { abrir('nuevo', [filaVacia()]); });
+  $('i-agregar').addEventListener('click', function () {
+    abrirDia(estado.periodo === estado.hoy.slice(0, 7) ? estado.hoy : '', null, [filaVacia()]);
+  });
+  $('i-d-agregar').addEventListener('click', function () {
+    if (vista.tipo === 'dia') {
+      abrirDia(vista.fecha, estado.cuadernos[vista.fecha], [filaVacia()], '', 'Agregar a ' + fechaCorta(vista.fecha));
+    } else {
+      abrir({ tipo: 'mp', id: null, canal: 'mp' }, 'Agregar transferencia', [filaVacia(estado.periodo === estado.hoy.slice(0, 7) ? estado.hoy : '')]);
+    }
+  });
   $('i-cancelar').addEventListener('click', cerrar);
   $('i-otra').addEventListener('click', function () {
     $('i-filas').insertAdjacentHTML('beforeend', htmlFila(filaVacia()));
@@ -291,32 +395,32 @@
     quitar.closest('.fila').remove();
     actualizarPie();
   });
-  $('i-filas').addEventListener('input', function (e) {
-    if (e.target.dataset.c === 'monto') { actualizarPie(); }
+  dlg.addEventListener('input', function (e) {
+    if (e.target.dataset.c === 'monto' || e.target.id === 'i-cuaderno') { actualizarPie(); }
   });
 
-  $('i-lista').addEventListener('click', function (e) {
+  $('i-d-bloques').addEventListener('click', function (e) {
     var boton = e.target.closest('[data-editar]');
     if (!boton) { return; }
     var m = estado.movimientos.filter(function (x) { return x.id === +boton.dataset.editar; })[0];
-    if (m) { abrir('editar', [m], '', m.id); }
+    if (m) { abrir({ tipo: 'editar', id: m.id, canal: m.canal }, m.canal === 'mp' ? 'Editar transferencia' : 'Editar movimiento', [m]); }
   });
 
   function leerFilas() {
     var filas = dlg.querySelectorAll('.fila');
+    var conFecha = modo.tipo !== 'dia';
     var salida = [];
     for (var i = 0; i < filas.length; i++) {
       var campo = function (c) { return filas[i].querySelector('[data-c="' + c + '"]'); };
-      var cual = filas.length > 1 ? ' del movimiento ' + (i + 1) : '';
-      if (!campo('fecha').value) { campo('fecha').focus(); return 'Elegí la fecha' + cual + '.'; }
-      var monto = leerMonto(campo('monto').value);
+      var cual = filas.length > 1 ? ' del renglón ' + (i + 1) : '';
+      if (conFecha && !campo('fecha').value) { campo('fecha').focus(); return 'Elegí la fecha' + cual + '.'; }
+      var monto = R.leerMonto(campo('monto').value);
       if (monto === null) { campo('monto').focus(); return 'Escribí el monto' + cual + ' (solo números, por ejemplo 150.000).'; }
-      salida.push({
-        fecha: campo('fecha').value, tipo: campo('tipo').value, medio: campo('medio').value,
-        monto: monto, detalle: campo('detalle').value.trim()
-      });
+      var fila = { tipo: campo('tipo').value, monto: monto, persona: campo('persona').value.trim(), referencia: filas[i].dataset.ref || '' };
+      if (conFecha) { fila.fecha = campo('fecha').value; }
+      salida.push(fila);
     }
-    return salida.length ? salida : 'No quedó ningún movimiento para guardar.';
+    return salida;
   }
 
   $('i-form').addEventListener('submit', function (e) {
@@ -324,20 +428,37 @@
     $('i-error').hidden = true;
     var filas = leerFilas();
     if (typeof filas === 'string') { error(filas); return; }
-    var boton = $('i-guardar');
-    boton.disabled = true;
-    var pedido;
+
+    var pedido, destino, aviso;
     if (modo.tipo === 'editar') {
       var m = filas[0];
       m.id = modo.id;
+      destino = m.fecha.slice(0, 7);
+      aviso = 'Cambios guardados.';
       pedido = api('editar_ingreso', m);
+    } else if (modo.tipo === 'dia') {
+      var fecha = $('i-fecha').value;
+      if (!fecha) { error('Elegí la fecha de la reunión.'); $('i-fecha').focus(); return; }
+      var textoCuaderno = $('i-cuaderno').value.trim();
+      var cuaderno = R.leerMonto(textoCuaderno);
+      if (textoCuaderno && cuaderno === null) { error('Escribí el total del cuaderno solo con números, o dejalo vacío.'); $('i-cuaderno').focus(); return; }
+      if (!filas.length && cuaderno === null) { error('No quedó ningún renglón para guardar.'); return; }
+      destino = fecha.slice(0, 7);
+      aviso = 'Día guardado.';
+      vista = { tipo: 'dia', fecha: fecha };
+      pedido = api('guardar_ingresos', { canal: 'fisico', fecha: fecha, total_cuaderno: cuaderno, movimientos: filas });
     } else {
-      pedido = api('guardar_ingresos', { movimientos: filas });
+      if (!filas.length) { error('No quedó ninguna transferencia para guardar.'); return; }
+      destino = filas[filas.length - 1].fecha.slice(0, 7);
+      aviso = filas.length === 1 ? 'Transferencia guardada.' : 'Se guardaron ' + filas.length + ' transferencias.';
+      vista = { tipo: 'mp', fecha: null };
+      pedido = api('guardar_ingresos', { canal: 'mp', movimientos: filas });
     }
+    var boton = $('i-guardar');
+    boton.disabled = true;
     pedido.then(function () {
       cerrar();
-      var destino = filas[0].fecha.slice(0, 7);
-      toast(modo.tipo === 'editar' ? 'Movimiento actualizado.' : (filas.length === 1 ? 'Movimiento guardado.' : 'Se guardaron ' + filas.length + ' movimientos.'));
+      toast(aviso);
       return cargar(destino);
     }).catch(function (err) {
       error(err.message);
@@ -345,8 +466,12 @@
   });
 
   $('i-borrar').addEventListener('click', function () {
-    if (!window.confirm('¿Eliminar este movimiento? No se puede deshacer.')) { return; }
     var boton = this;
+    if (!confirmaBorrado) {
+      confirmaBorrado = true;
+      boton.textContent = '¿Seguro? Tocá de nuevo';
+      return;
+    }
     boton.disabled = true;
     api('borrar_ingreso', { id: modo.id }).then(function () {
       cerrar();
@@ -357,44 +482,74 @@
     }).then(function () { boton.disabled = false; });
   });
 
-  /* ---------- Cargar con una foto ---------- */
-  var botonFoto = $('i-foto');
-  if (botonFoto) {
-    var entrada = $('i-archivo');
-    botonFoto.addEventListener('click', function () { entrada.click(); });
+  /* ---------- Cargar con fotos o PDF ---------- */
+  var entrada = $('i-archivo');
+  if (entrada) {
+    var destinoLectura = 'dia';
+    var elegir = function (destino) { destinoLectura = destino; entrada.click(); };
+    $('i-foto-dia').addEventListener('click', function () { elegir('dia'); });
+    $('i-foto-mp').addEventListener('click', function () { elegir('mp'); });
+    $('i-d-foto').addEventListener('click', function () { elegir(vista.tipo === 'mp' ? 'mp' : 'dia'); });
+
+    var botones = [$('i-foto-dia'), $('i-foto-mp'), $('i-d-foto')];
+    var ocupado = function (texto) {
+      botones.forEach(function (b) { b.disabled = !!texto; });
+      $('i-leyendo').textContent = texto || '';
+      $('i-leyendo').hidden = !texto;
+      if (texto) { toast(texto); }
+    };
+
+    var mostrarDia = function (l) {
+      if (!l.es_valido) {
+        toast(l.notas || 'No encontré diezmos ni ofrendas en esas fotos. Probá de nuevo, con buena luz y sin recortar.');
+        return;
+      }
+      var fecha = l.fecha || (vista.tipo === 'dia' ? vista.fecha : '');
+      var nota = 'Leí ' + (l.movimientos.length === 1 ? '1 renglón' : l.movimientos.length + ' renglones') + '. Revisá nombres y montos antes de guardar.';
+      if (!fecha) { nota += ' No encontré la fecha: elegila arriba.'; }
+      if (l.movimientos.some(function (m) { return m.duplicado; })) { nota += ' Hay renglones que parecen ya cargados: si son los mismos, quitalos.'; }
+      if (l.notas) { nota += ' ' + l.notas; }
+      abrirDia(fecha, l.total_cuaderno || estado.cuadernos[fecha], l.movimientos, nota, 'Revisá lo que leí');
+    };
+    var mostrarMp = function (l) {
+      var salteadas = l.omitidos ? (l.omitidos === 1 ? ' Salteé 1 que ya estaba cargada.' : ' Salteé ' + l.omitidos + ' que ya estaban cargadas.') : '';
+      if (!l.es_valido) {
+        toast(l.notas || 'Ese archivo no parece un resumen de cuenta. Probá con el PDF que descargás de Mercado Pago.');
+        return;
+      }
+      if (!l.movimientos.length) {
+        toast('No hay transferencias nuevas en ese resumen.' + salteadas);
+        return;
+      }
+      var nota = 'Encontré ' + (l.movimientos.length === 1 ? '1 transferencia nueva' : l.movimientos.length + ' transferencias nuevas') + '.' + salteadas +
+        ' Revisalas y elegí el tipo de las que sepas; las demás quedan sin clasificar para después.';
+      if (l.notas) { nota += ' ' + l.notas; }
+      abrir({ tipo: 'mp', id: null, canal: 'mp' }, 'Revisá lo que leí', l.movimientos, nota);
+    };
+
     entrada.addEventListener('change', function () {
-      var archivo = entrada.files[0];
+      var archivos = Array.prototype.slice.call(entrada.files);
       entrada.value = '';
-      if (!archivo) { return; }
-      var texto = $('i-foto-texto');
-      var original = texto.textContent;
-      botonFoto.disabled = true;
-      texto.textContent = 'Leyendo la foto…';
-      R.prepararArchivo(archivo).then(function (datos) {
-        return api('leer_ingresos', datos);
+      if (!archivos.length) { return; }
+      if (archivos.length > MAX_ARCHIVOS) { toast('Elegí hasta ' + MAX_ARCHIVOS + ' fotos o archivos por vez.'); return; }
+      var esMp = destinoLectura === 'mp';
+      ocupado(esMp ? 'Leyendo el resumen… puede tardar un par de minutos. No cierres la pantalla.' : 'Leyendo las fotos… puede tardar hasta un minuto.');
+      Promise.all(archivos.map(R.prepararArchivo)).then(function (listos) {
+        return api(esMp ? 'leer_mp' : 'leer_dia', { archivos: listos });
       }).then(function (d) {
-        var l = d.lectura;
-        if (!l.es_valido) {
-          toast(l.notas || 'No encontré diezmos ni ofrendas en ese archivo. Probá con otra foto, con buena luz y sin recortar.');
-          return;
-        }
-        var nota = 'Leí ' + (l.movimientos.length === 1 ? '1 movimiento' : l.movimientos.length + ' movimientos') + '. Revisalos antes de guardar.';
-        if (l.movimientos.some(function (m) { return !m.fecha; })) { nota += ' Falta elegir alguna fecha.'; }
-        if (l.movimientos.some(function (m) { return m.duplicado; })) { nota += ' Hay alguno que parece ya cargado: si es el mismo, quitalo.'; }
-        if (l.notas) { nota += ' ' + l.notas; }
-        abrir('foto', l.movimientos, nota);
+        ocupado('');
+        $('toast').hidden = true;
+        (esMp ? mostrarMp : mostrarDia)(d.lectura);
       }).catch(function (err) {
+        ocupado('');
         toast(err.message);
-      }).then(function () {
-        botonFoto.disabled = false;
-        texto.textContent = original;
       });
     });
   }
 
   /* ---------- Se carga la primera vez que se abre la pestaña ---------- */
   R.alMostrar.ingresos = function () {
-    if (estado.cargado) { document.title = 'Diezmos y ofrendas · ' + R.nombreMes(estado.periodo); return; }
+    if (estado.cargado) { pintar(); return; }
     cargar();
   };
 })();
