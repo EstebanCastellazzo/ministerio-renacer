@@ -1,0 +1,56 @@
+# Publica el sitio en el hosting por FTP cada vez que cambia main.
+# Los datos de acceso se cargan una sola vez en GitHub: Settings → Secrets and variables → Actions.
+#   Secrets:   FTP_SERVIDOR, FTP_USUARIO, FTP_CLAVE
+#   Variable:  FTP_CARPETA (opcional; carpeta del sitio dentro del FTP, por ejemplo /public_html/)
+# No borra config.php ni nada que esté solo en el hosting: solo sube lo que hay en el repositorio.
+name: Publicar en el hosting
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Revisar que estén cargados los datos de FTP
+        id: datos
+        env:
+          SERVIDOR: ${{ secrets.FTP_SERVIDOR }}
+          USUARIO: ${{ secrets.FTP_USUARIO }}
+          CLAVE: ${{ secrets.FTP_CLAVE }}
+        run: |
+          if [ -n "$SERVIDOR" ] && [ -n "$USUARIO" ] && [ -n "$CLAVE" ]; then
+            echo "listo=si" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Faltan los datos de FTP en Settings → Secrets and variables → Actions. No se publicó nada."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.datos.outputs.listo == 'si'
+
+      - name: Subir los cambios por FTP
+        if: steps.datos.outputs.listo == 'si'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVIDOR }}
+          username: ${{ secrets.FTP_USUARIO }}
+          password: ${{ secrets.FTP_CLAVE }}
+          protocol: ftps
+          server-dir: ${{ vars.FTP_CARPETA || './' }}
+          exclude: |
+            **/.git*
+            **/.git*/**
+            .github/**
+            docs/**
+            sql/**
+            config.ejemplo.php
+            config.php
