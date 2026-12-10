@@ -19,4 +19,13 @@ return [
     // Creá una API key en platform.claude.com (API keys > Create key) y pegala acá.
     // Si dejás esta línea comentada, el botón "Cargar con foto de la factura" no aparece.
     // 'anthropic_key' => 'sk-ant-...',
+
+    // Opcional: casilla donde llegan las facturas de los servicios (ver docs/FINANZAS.md).
+    // 'facturas_correo' => [
+    //     'host'    => 'mail.tudominio.com',
+    //     'usuario' => 'facturas@tudominio.com',
+    //     'clave'   => 'LA_CONTRASEÑA_DE_LA_CASILLA',
+    // ],
+    // Opcional: solo si la revisión de la casilla se dispara por web en vez de por Cron Jobs.
+    // 'cron_clave' => 'UNA_CLAVE_LARGA_AL_AZAR',
 ];
