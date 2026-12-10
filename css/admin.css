@@ -454,3 +454,20 @@ dialog h2 { font-size: 1.3rem; font-weight: 800; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* ---------- Factura guardada y su QR (dentro del formulario del servicio) ---------- */
+.factura { border-top: 1px solid var(--linea); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.factura-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.factura-cab h3 { margin: 0; font-size: 0.95rem; font-weight: 700; }
+.factura-cab a { color: var(--violeta); font-weight: 600; font-size: 0.92rem; }
+.factura p:empty { display: none; }
+.factura p { margin: 0; font-size: 0.9rem; }
+#f-qr { display: flex; flex-direction: column; gap: 12px; }
+.qr { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.qr-dibujo { flex: 0 0 148px; width: 148px; background: #fff; border-radius: 10px; overflow: hidden; line-height: 0; }
+.qr-dibujo svg { width: 100%; height: auto; display: block; }
+.qr-datos { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.88rem; }
+.qr-datos span { color: var(--suave); }
+.qr-datos code { font-size: 0.72rem; color: var(--suave); overflow-wrap: anywhere; word-break: break-all; }
+.qr-botones { display: flex; flex-wrap: wrap; gap: 8px; }
+.qr-botones .btn { text-decoration: none; display: inline-flex; align-items: center; }

@@ -303,7 +303,7 @@
     } else if (e.target.closest('[data-agregar]')) {
       aplicarFactura({
         es_factura: true, servicio: r.servicio || '', empresa: r.empresa || '', referencia: r.referencia || '',
-        vencimiento: r.vencimiento || '', monto: r.monto, notas: r.nota || ''
+        vencimiento: r.vencimiento || '', monto: r.monto, notas: r.nota || '', archivo_id: r.archivo_id || null
       }, r.id);
     }
   });
@@ -432,12 +432,15 @@
   var form = $('form-servicio');
   var enEdicion = null;
   var recibidaEnCurso = null;
+  var archivoNuevo = null;   // archivo de la factura recién leída, todavía sin asociar al servicio
+  var turnoFactura = 0;
   var confirmaBorrado = false;
 
   /* s: servicio a editar (o null para uno nuevo). previo: datos leídos de una factura. */
   function abrirFormulario(s, previo) {
     enEdicion = s || null;
     recibidaEnCurso = (previo && previo.recibidaId) || null;
+    archivoNuevo = (previo && previo.archivoId) || null;
     confirmaBorrado = false;
     form.reset();
     $('form-error').hidden = true;
@@ -472,7 +475,38 @@
       $('form-nota').textContent = previo.nota;
       $('form-nota').hidden = false;
     }
+    mostrarFactura(s, previo);
     if (dlg.showModal) { dlg.showModal(); } else { dlg.setAttribute('open', ''); }
+  }
+
+  /* La factura guardada del mes y su QR (si trae). El QR se busca en el navegador la primera vez. */
+  function mostrarFactura(s, previo) {
+    var caja = $('f-factura');
+    if (!caja) { return; }
+    var id = archivoNuevo || (!previo && s && s.archivo_id) || null;
+    var turno = ++turnoFactura;
+    caja.hidden = !id;
+    $('f-qr').innerHTML = '';
+    if (!id || !window.RenacerQR) { return; }
+    $('f-factura-titulo').textContent = 'Factura de ' + soloMes(estado.periodo);
+    $('f-factura-ver').href = 'api.php?accion=factura_archivo&id=' + id;
+    var pintar = function (lista) {
+      if (turno !== turnoFactura) { return; }
+      $('f-qr-estado').textContent = lista.length ? '' : 'Esta factura no trae código QR.';
+      $('f-qr').innerHTML = lista.map(window.RenacerQR.html).join('');
+    };
+    if (!archivoNuevo && s && s.qr) {
+      window.RenacerQR.preparar().then(function () { pintar(s.qr); }, function () {});
+      return;
+    }
+    $('f-qr-estado').textContent = 'Buscando el código QR…';
+    window.RenacerQR.buscar(id).then(function (lista) {
+      pintar(lista);
+      if (s && s.archivo_id === id) { s.qr = lista; }
+      return api('guardar_qr', { archivo_id: id, qr: lista }).catch(function () {});
+    }).catch(function () {
+      if (turno === turnoFactura) { $('f-qr-estado').textContent = 'No pude revisar si trae código QR. Tocá «Ver la factura» para abrirla.'; }
+    });
   }
   function cerrarFormulario() { if (dlg.close) { dlg.close(); } else { dlg.removeAttribute('open'); } }
 
@@ -495,7 +529,8 @@
       referencia: $('f-referencia').value.trim(),
       vencimiento: $('f-vencimiento').value,
       monto: leerMonto($('f-monto').value),
-      recibida_id: recibidaEnCurso
+      recibida_id: recibidaEnCurso,
+      archivo_id: archivoNuevo
     };
     if ($('f-monto').value.trim() && datos.monto === null) { errorFormulario('Escribí el monto solo con números, por ejemplo 86.400.'); $('f-monto').focus(); return; }
     if (datos.nombre.length < 2) { errorFormulario('Escribí el nombre del servicio.'); $('f-nombre').focus(); return; }
@@ -603,7 +638,7 @@
       }
 
       abrirFormulario(existente || null, {
-        nombre: f.servicio, detalle: f.empresa, referencia: f.referencia, vencimiento: vencimiento, monto: f.monto, nota: nota, recibidaId: recibidaId || null
+        nombre: f.servicio, detalle: f.empresa, referencia: f.referencia, vencimiento: vencimiento, monto: f.monto, nota: nota, recibidaId: recibidaId || null, archivoId: f.archivo_id || null
       });
     });
   };

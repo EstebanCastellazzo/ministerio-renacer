@@ -208,11 +208,22 @@ function correo_revisar(PDO $pdo, array $config): array
         } else {
             $otras++;
         }
+        $periodoArchivo = ($estado === 'aplicada') ? $periodo : null;
         $alta->execute([
             $mensajeId, $fecha, mb_substr($de, 0, 190), mb_substr($asunto, 0, 190),
             $f['servicio'] ?: null, $f['empresa'] ?: null, $f['referencia'] ?: null,
             $f['vencimiento'] ?: null, $f['monto'], $estado, $servicioId, $nota ?: null,
         ]);
+        // Se guarda el adjunto para poder ver la factura y su QR desde el panel.
+        if ($partes['adjuntos'] && $estado !== 'sin_factura') {
+            $recibidaId = (int)$pdo->lastInsertId();
+            $adjunto    = $partes['adjuntos'][0];
+            if ($estado === 'aplicada') {
+                srv_guardar_archivo($pdo, $adjunto['base64'], $adjunto['tipo'], null, $servicioId, $periodoArchivo);
+            } else {
+                srv_guardar_archivo($pdo, $adjunto['base64'], $adjunto['tipo'], $recibidaId);
+            }
+        }
         imap_setflag_full($imap, (string)$numero, '\\Seen');
     }
     imap_errors();

@@ -160,6 +160,25 @@ Cómo se comporta:
 - Para que las facturas se asocien solas, cada servicio tiene que tener cargado su
   número de referencia.
 
+## La factura guardada y su código QR
+
+Cada vez que se carga una factura (con foto, con PDF o porque llegó por email), el panel
+guarda el archivo original. Al tocar el lápiz de un servicio aparece abajo del formulario:
+
+- **Ver la factura**: abre la foto o el PDF tal cual llegó.
+- **El código QR**, si la factura trae uno, dibujado de nuevo bien nítido y con un botón para
+  copiar lo que dice. El panel avisa de qué clase es:
+  - *QR para pagar*: se escanea con Mercado Pago o la app del banco **desde otro celular**
+    (un teléfono no puede escanear su propia pantalla).
+  - *QR fiscal (ARCA)*: es el que traen casi todas las facturas; sirve para comprobar que
+    la factura es real, **no para pagar**.
+  - *QR de la factura*: lleva a una página de la empresa.
+
+Se guarda una factura por servicio y por mes (la nueva reemplaza a la anterior). Los archivos
+quedan en la base de datos, no en una carpeta, así que solo se ven con la sesión iniciada.
+El QR se busca en el celular o la compu de quien abre el servicio, con las librerías de
+`js/vendor/` (ver `js/vendor/LEEME.md`); no se manda a ningún otro lado.
+
 ## Seguridad
 
 - Contraseñas guardadas con `password_hash()`; sesión con cookie `HttpOnly`.

@@ -1,9 +1,9 @@
 <?php
 /**
  * API del panel de Finanzas. Responde siempre JSON.
- *   GET  api.php?accion=mes&periodo=AAAA-MM | ingresos&periodo=AAAA-MM
+ *   GET  api.php?accion=mes&periodo=AAAA-MM | ingresos&periodo=AAAA-MM | factura_archivo&id=N
  *   POST api.php?accion=login | logout | marcar | guardar_servicio | borrar_servicio | leer_factura
- *        | revisar_correo | resolver_recibida
+ *        | revisar_correo | resolver_recibida | guardar_qr
  *        | guardar_ingresos | guardar_cuaderno | editar_ingreso | borrar_ingreso | borrar_grupo_ingresos | leer_dia | leer_mp
  * Todo salvo "login" exige sesión de administrador; los POST exigen además el token CSRF.
  */
@@ -173,10 +173,13 @@ try {
 
             $lista = $pdo->prepare(
                 'SELECT s.id, s.nombre, s.detalle, s.referencia, p.vencimiento, p.pagado_en, p.monto,
+                        a.id AS archivo_id, a.tipo AS archivo_tipo, a.qr,
                         (SELECT MAX(p2.pagado_en) FROM pagos p2
                           WHERE p2.servicio_id = s.id AND p2.periodo <= p.periodo) AS ultimo_pago
                  FROM pagos p
                  JOIN servicios s ON s.id = p.servicio_id
+                 LEFT JOIN facturas_archivos a ON a.id = (
+                     SELECT MAX(a2.id) FROM facturas_archivos a2 WHERE a2.servicio_id = s.id AND a2.periodo = p.periodo)
                  WHERE p.periodo = ?
                  ORDER BY p.vencimiento, s.nombre'
             );
@@ -191,8 +194,10 @@ try {
 
             // Facturas que llegaron por email y no se pudieron asociar solas a un servicio.
             $recibidas = $pdo->query(
-                "SELECT id, DATE(recibido_en) AS recibido, remitente, asunto, servicio, empresa, referencia, vencimiento, monto, nota
-                 FROM facturas_recibidas WHERE estado = 'pendiente' ORDER BY recibido_en DESC LIMIT 20"
+                "SELECT r.id, DATE(r.recibido_en) AS recibido, r.remitente, r.asunto, r.servicio, r.empresa, r.referencia,
+                        r.vencimiento, r.monto, r.nota,
+                        (SELECT MAX(a.id) FROM facturas_archivos a WHERE a.recibida_id = r.id) AS archivo_id
+                 FROM facturas_recibidas r WHERE r.estado = 'pendiente' ORDER BY r.recibido_en DESC LIMIT 20"
             )->fetchAll();
 
             responder([
@@ -202,6 +207,9 @@ try {
                 'servicios'            => array_map(static function (array $f): array {
                     $f['id']    = (int)$f['id'];
                     $f['monto'] = $f['monto'] === null ? null : (float)$f['monto'];
+                    $f['archivo_id'] = $f['archivo_id'] === null ? null : (int)$f['archivo_id'];
+                    $qr      = $f['qr'] === null ? null : json_decode((string)$f['qr'], true);
+                    $f['qr'] = is_array($qr) ? array_values(array_filter($qr, 'is_string')) : null;
                     return $f;
                 }, $lista->fetchAll()),
                 'primer_pago_anterior' => $primer->fetchColumn() ?: null,
@@ -209,6 +217,7 @@ try {
                 'recibidas'            => array_map(static function (array $f): array {
                     $f['id']    = (int)$f['id'];
                     $f['monto'] = $f['monto'] === null ? null : (float)$f['monto'];
+                    $f['archivo_id'] = $f['archivo_id'] === null ? null : (int)$f['archivo_id'];
                     return $f;
                 }, $recibidas),
             ]);
@@ -270,6 +279,15 @@ try {
             )->execute([$id, $periodo, $vence, $monto]);
             // Si venía de una factura recibida por email, deja de estar pendiente.
             $recibida = filter_var($entrada['recibida_id'] ?? null, FILTER_VALIDATE_INT);
+            $archivo  = filter_var($entrada['archivo_id'] ?? null, FILTER_VALIDATE_INT);
+            if ($recibida && !$archivo) {
+                $busca = $pdo->prepare('SELECT id FROM facturas_archivos WHERE recibida_id = ? ORDER BY id DESC LIMIT 1');
+                $busca->execute([$recibida]);
+                $archivo = $busca->fetchColumn() ?: null;
+            }
+            if ($archivo) {
+                srv_vincular_archivo($pdo, (int)$archivo, (int)$id, $periodo);
+            }
             if ($recibida) {
                 $pdo->prepare("UPDATE facturas_recibidas SET estado = 'aplicada', servicio_id = ? WHERE id = ? AND estado = 'pendiente'")
                     ->execute([$id, $recibida]);
@@ -291,7 +309,51 @@ try {
 
         case 'leer_factura':
             [$config, $archivos] = preparar_lectura($entrada);
-            responder(['ok' => true, 'factura' => leer_factura_con_claude($config, $archivos)]);
+            $factura = leer_factura_con_claude($config, $archivos);
+            if ($factura['es_factura']) {
+                srv_preparar($pdo);
+                $factura['archivo_id'] = srv_guardar_archivo($pdo, $archivos[0]['base64'], $archivos[0]['tipo']);
+            }
+            responder(['ok' => true, 'factura' => $factura]);
+
+        case 'factura_archivo':
+            // Devuelve el archivo original de una factura (solo administradores).
+            $id = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+            if (!$id) {
+                fallar('Datos inválidos.');
+            }
+            srv_preparar($pdo);
+            $busca = $pdo->prepare('SELECT tipo, datos FROM facturas_archivos WHERE id = ?');
+            $busca->execute([$id]);
+            $a = $busca->fetch();
+            if (!$a || !in_array($a['tipo'], ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'], true)) {
+                fallar('No encontramos esa factura.', 404);
+            }
+            header('Content-Type: ' . $a['tipo']);
+            header('Content-Length: ' . strlen($a['datos']));
+            header('Content-Disposition: inline; filename="factura.' . ($a['tipo'] === 'application/pdf' ? 'pdf' : substr($a['tipo'], 6)) . '"');
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: private, max-age=3600');
+            echo $a['datos'];
+            exit;
+
+        case 'guardar_qr':
+            // El navegador busca el QR dentro de la factura y guarda lo que dice, para no repetir la búsqueda.
+            $id    = filter_var($entrada['archivo_id'] ?? null, FILTER_VALIDATE_INT);
+            $lista = $entrada['qr'] ?? null;
+            if (!$id || !is_array($lista) || count($lista) > 4) {
+                fallar('Datos inválidos.');
+            }
+            $limpios = [];
+            foreach ($lista as $texto) {
+                if (!is_string($texto) || $texto === '' || strlen($texto) > 2500) {
+                    fallar('Datos inválidos.');
+                }
+                $limpios[] = $texto;
+            }
+            $pdo->prepare('UPDATE facturas_archivos SET qr = ? WHERE id = ?')
+                ->execute([json_encode($limpios, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $id]);
+            responder(['ok' => true]);
 
         case 'revisar_correo':
             session_write_close();
@@ -308,6 +370,7 @@ try {
                 fallar('Datos inválidos.');
             }
             $pdo->prepare("UPDATE facturas_recibidas SET estado = 'descartada' WHERE id = ? AND estado = 'pendiente'")->execute([$id]);
+            $pdo->prepare('DELETE FROM facturas_archivos WHERE recibida_id = ?')->execute([$id]);
             responder(['ok' => true]);
 
         case 'ingresos':

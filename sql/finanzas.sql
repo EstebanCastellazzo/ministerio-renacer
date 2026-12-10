@@ -97,3 +97,19 @@ CREATE TABLE IF NOT EXISTS ingresos_dias (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Facturas leídas de la casilla de email (la tabla completa está en admin/servicios.php).
+
+-- Archivo original de cada factura (foto o PDF) y el texto de sus códigos QR.
+-- qr: NULL = todavía no se buscó; '[]' = no trae; si no, lista JSON con lo que dice cada QR.
+CREATE TABLE IF NOT EXISTS facturas_archivos (
+    id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    servicio_id  INT UNSIGNED NULL,
+    periodo      CHAR(7)      NULL,
+    recibida_id  INT UNSIGNED NULL,
+    tipo         VARCHAR(40)  NOT NULL,
+    datos        MEDIUMBLOB   NOT NULL,
+    qr           TEXT         NULL,
+    creado_en    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_servicio (servicio_id, periodo),
+    KEY idx_recibida (recibida_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

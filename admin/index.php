@@ -38,7 +38,7 @@ $leeCorreo   = $leeFacturas && is_array($c) && !empty($c['host']) && !empty($c['
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../css/admin.css?v=6" />
+  <link rel="stylesheet" href="../css/admin.css?v=7" />
 </head>
 <body>
 <?php if (!$configurado): ?>
@@ -314,6 +314,15 @@ $leeCorreo   = $leeFacturas && is_array($c) && !empty($c['host']) && !empty($c['
         <input id="f-monto" name="monto" type="text" inputmode="decimal" autocomplete="off" placeholder="0" />
       </label>
 
+      <section class="factura" id="f-factura" hidden aria-live="polite">
+        <div class="factura-cab">
+          <h3 id="f-factura-titulo">Factura</h3>
+          <a id="f-factura-ver" href="#" target="_blank" rel="noopener">Ver la factura</a>
+        </div>
+        <p class="muted" id="f-qr-estado"></p>
+        <div id="f-qr"></div>
+      </section>
+
       <p class="error" id="form-error" role="alert" hidden></p>
 
       <div class="dlg-acciones">
@@ -328,8 +337,9 @@ $leeCorreo   = $leeFacturas && is_array($c) && !empty($c['host']) && !empty($c['
   <div class="toast" id="toast" role="status" hidden></div>
 
 <?php endif; ?>
-  <script src="../js/admin.js?v=6"></script>
+  <script src="../js/admin.js?v=7"></script>
 <?php if ($admin): ?>
+  <script src="../js/admin-qr.js?v=1"></script>
   <script src="../js/admin-ingresos.js?v=3"></script>
 <?php endif; ?>
 </body>

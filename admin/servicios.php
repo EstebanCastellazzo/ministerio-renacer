@@ -62,6 +62,60 @@ function srv_preparar(PDO $pdo): void
             KEY idx_estado (estado)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
+    // Archivo original de cada factura. qr: NULL = todavía no se buscó; '[]' = no trae; si no, lista JSON.
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS facturas_archivos (
+            id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            servicio_id  INT UNSIGNED NULL,
+            periodo      CHAR(7)      NULL,
+            recibida_id  INT UNSIGNED NULL,
+            tipo         VARCHAR(40)  NOT NULL,
+            datos        MEDIUMBLOB   NOT NULL,
+            qr           TEXT         NULL,
+            creado_en    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_servicio (servicio_id, periodo),
+            KEY idx_recibida (recibida_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+}
+
+/**
+ * Guarda el archivo original de una factura (foto o PDF) para poder verla después y mostrar
+ * su QR. Va en la base, no en una carpeta, así nunca queda accesible por una dirección web.
+ * Devuelve el id, o null si no se pudo guardar (la lectura sigue funcionando igual).
+ */
+function srv_guardar_archivo(PDO $pdo, string $base64, string $tipo, ?int $recibidaId = null, ?int $servicioId = null, ?string $periodo = null): ?int
+{
+    try {
+        $binario = base64_decode($base64, true);
+        if ($binario === false || $binario === '' || strlen($binario) > 5 * 1024 * 1024) {
+            return null;
+        }
+        // Lo que se subió para leer y nunca se guardó en un servicio no se conserva.
+        $pdo->exec('DELETE FROM facturas_archivos WHERE servicio_id IS NULL AND recibida_id IS NULL AND creado_en < NOW() - INTERVAL 1 DAY');
+        if ($servicioId !== null && $periodo !== null) {
+            $pdo->prepare('DELETE FROM facturas_archivos WHERE servicio_id = ? AND periodo = ?')->execute([$servicioId, $periodo]);
+        }
+        $alta = $pdo->prepare('INSERT INTO facturas_archivos (servicio_id, periodo, recibida_id, tipo, datos) VALUES (?, ?, ?, ?, ?)');
+        $alta->bindValue(1, $servicioId, $servicioId === null ? PDO::PARAM_NULL : PDO::PARAM_INT);
+        $alta->bindValue(2, $periodo, $periodo === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
+        $alta->bindValue(3, $recibidaId, $recibidaId === null ? PDO::PARAM_NULL : PDO::PARAM_INT);
+        $alta->bindValue(4, $tipo);
+        $alta->bindValue(5, $binario, PDO::PARAM_LOB);
+        $alta->execute();
+        return (int)$pdo->lastInsertId();
+    } catch (Throwable $e) {
+        error_log('Panel finanzas - no se pudo guardar el archivo de la factura: ' . $e->getMessage());
+        return null;
+    }
+}
+
+/** Asocia un archivo ya guardado al servicio y mes que corresponde, reemplazando el anterior. */
+function srv_vincular_archivo(PDO $pdo, int $archivoId, int $servicioId, string $periodo): void
+{
+    $pdo->prepare('DELETE FROM facturas_archivos WHERE servicio_id = ? AND periodo = ? AND id <> ?')->execute([$servicioId, $periodo, $archivoId]);
+    $pdo->prepare('UPDATE facturas_archivos SET servicio_id = ?, periodo = ?, recibida_id = NULL WHERE id = ?')->execute([$servicioId, $periodo, $archivoId]);
 }
 
 /** Un monto que llega del navegador o de Claude: número positivo con dos decimales, o null. */
